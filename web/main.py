@@ -842,7 +842,7 @@ def _custom_simulation_question(
             focus_topics=focus_topics,
             previous_questions=[{"title": q.get("senaryo_basligi", ""), "question": q.get("soru", ""),
                                  "sources": list(q.get("kaynak_chunk_indeksleri") or [])}
-                                for q in previous_questions[-15:]],
+                                for q in (previous_questions or [])[-15:]],
         )
     elif material is None:
         material = generate_custom_material(

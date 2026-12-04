@@ -768,3 +768,13 @@ def test_summary_shows_practice_button_only_for_custom_sessions_with_weak_topics
     web_main.SIM_SESSIONS[sid]["source"] = "official"
     assert "/simulasyon/practice-weak" not in client.post("/simulasyon/current").text
     web_main.SIM_SESSIONS.pop(sid, None)
+
+
+def test_remedial_first_question_accepts_no_prior_question_history(monkeypatch):
+    from src import custom_corpus
+    calls = []
+    monkeypatch.setattr(custom_corpus, "generate_custom_simulation", lambda *a, **k: calls.append(k) or {"hata": "expected-test-result"})
+    result = web_main._custom_simulation_question("owned", language="fr", focus_topics=["Vocabulary"])
+    assert result == {"hata": "expected-test-result"}
+    assert calls[0]["previous_questions"] == []
+    assert calls[0]["focus_topics"] == ["Vocabulary"]
