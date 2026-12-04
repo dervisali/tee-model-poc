@@ -154,13 +154,22 @@ def ocr_loop(args):
                 parsed = json.loads(path.read_text())
                 if parsed.get("pending_ocr"):
                     pending.append((path, parsed))
+            # Schedule across documents so a single scanned cover does not leave
+            # the other workers idle. Page files remain the resume checkpoints.
+            jobs, remaining, documents = {}, {}, {}
             for path, parsed in pending:
                 record = records[parsed["sha256"]]
                 page_cache = args.work_dir / "ocr-pages" / parsed["sha256"]
                 page_cache.mkdir(parents=True, exist_ok=True)
-                jobs = [(record["path"], n, str(page_cache / f"{n}.json")) for n in parsed["pending_ocr"]
-                        if not (page_cache / f"{n}.json").exists()]
-                list(pool.map(ocr_one, jobs))
+                documents[path] = (parsed, page_cache)
+                missing = [n for n in parsed["pending_ocr"] if not (page_cache / f"{n}.json").exists()]
+                remaining[path] = len(missing)
+                for number in missing:
+                    future = pool.submit(ocr_one, (record["path"], number, str(page_cache / f"{number}.json")))
+                    jobs[future] = path
+
+            def finish(path):
+                parsed, page_cache = documents.pop(path)
                 pages = {p["page"]: p["text"] for p in parsed["pages"]}
                 for number in parsed["pending_ocr"]:
                     result = json.loads((page_cache / f"{number}.json").read_text())
@@ -176,6 +185,16 @@ def ocr_loop(args):
                 atomic_json(path, parsed)
                 print(json.dumps({"ocr_completed": parsed["sha256"], "pages": len(parsed["pages"]),
                                   "page_errors": len(parsed["page_errors"])}), flush=True)
+
+            for path, count in remaining.items():
+                if count == 0:
+                    finish(path)
+            for future in concurrent.futures.as_completed(jobs):
+                future.result()
+                path = jobs[future]
+                remaining[path] -= 1
+                if remaining[path] == 0:
+                    finish(path)
             atomic_json(args.work_dir / "ocr-status.json", {"pending_files": len(pending)})
             if (args.work_dir / "native-extraction.complete").exists() and not pending:
                 (args.work_dir / "extraction.complete").touch()
