@@ -28,7 +28,7 @@ def atomic_json(path: Path, value) -> None:
 def extract_one(record: dict, target: str) -> dict:
     os.environ["OMP_THREAD_LIMIT"] = "1"
     path = Path(record["path"])
-    pages, empty_pages, ocr_pages, errors = [], [], [], []
+    pages, empty_pages, ocr_pages, errors, pending_ocr = [], [], [], [], []
     try:
         with path.open("rb") as source:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
@@ -36,8 +36,6 @@ def extract_one(record: dict, target: str) -> dict:
             raise ValueError("Downloaded checksum changed before extraction")
         if path.suffix.lower() == ".pdf":
             import pypdfium2 as pdfium
-            import pytesseract
-
             with pdfium.PdfDocument(str(path)) as pdf:
                 for number, page in enumerate(pdf, start=1):
                     textpage = page.get_textpage()
@@ -46,15 +44,7 @@ def extract_one(record: dict, target: str) -> dict:
                     finally:
                         textpage.close()
                     if len(text.strip()) < 25:
-                        try:
-                            bitmap = page.render(scale=300 / 72)
-                            image = bitmap.to_pil()
-                            text = pytesseract.image_to_string(image, lang="fra+eng+tur", timeout=90)
-                            image.close()
-                            bitmap.close()
-                            ocr_pages.append(number)
-                        except Exception as exc:
-                            errors.append({"page": number, "error": type(exc).__name__})
+                        pending_ocr.append(number)
                     text = " ".join(text.replace("\x00", " ").split())
                     if text:
                         pages.append({"page": number, "text": text})
@@ -70,7 +60,8 @@ def extract_one(record: dict, target: str) -> dict:
             pages = [{"page": p.page or n, "text": p.text} for n, p in enumerate(loaded, 1) if p.text.strip()]
         result = {"sha256": record["sha256"], "pages": pages, "page_count": total_pages,
                   "empty_pages": empty_pages, "ocr_pages": ocr_pages, "page_errors": errors,
-                  "error": None if pages else "No extractable text after OCR"}
+                  "pending_ocr": pending_ocr,
+                  "error": None if pages or pending_ocr else "No extractable text after OCR"}
     except Exception as exc:
         result = {"sha256": record["sha256"], "pages": [], "error": f"{type(exc).__name__}: {exc}"}
     atomic_json(Path(target), result)
@@ -132,6 +123,66 @@ def chunks(pages: list[dict], maximum: int = 2400):
             start, number = end, number + 1
 
 
+def ocr_one(item):
+    os.environ["OMP_THREAD_LIMIT"] = "1"
+    path, number, destination = item
+    import pypdfium2 as pdfium
+    import pytesseract
+    try:
+        with pdfium.PdfDocument(path) as pdf:
+            page = pdf[number - 1]
+            bitmap = page.render(scale=300 / 72)
+            image = bitmap.to_pil()
+            text = pytesseract.image_to_string(image, lang="fra+eng", timeout=90)
+            image.close()
+            bitmap.close()
+            page.close()
+        result = {"page": number, "text": " ".join(text.split()), "error": None}
+    except Exception as exc:
+        result = {"page": number, "text": "", "error": type(exc).__name__}
+    atomic_json(Path(destination), result)
+    return number
+
+
+def ocr_loop(args):
+    cache = args.work_dir / "extracted"
+    with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers) as pool:
+        while True:
+            records = {r["sha256"]: r for r in download_records(args.downloads_db)}
+            pending = []
+            for path in sorted(cache.glob("*.json")):
+                parsed = json.loads(path.read_text())
+                if parsed.get("pending_ocr"):
+                    pending.append((path, parsed))
+            for path, parsed in pending:
+                record = records[parsed["sha256"]]
+                page_cache = args.work_dir / "ocr-pages" / parsed["sha256"]
+                page_cache.mkdir(parents=True, exist_ok=True)
+                jobs = [(record["path"], n, str(page_cache / f"{n}.json")) for n in parsed["pending_ocr"]
+                        if not (page_cache / f"{n}.json").exists()]
+                list(pool.map(ocr_one, jobs))
+                pages = {p["page"]: p["text"] for p in parsed["pages"]}
+                for number in parsed["pending_ocr"]:
+                    result = json.loads((page_cache / f"{number}.json").read_text())
+                    if result["text"]:
+                        pages[number] = result["text"]
+                    if result["error"]:
+                        parsed["page_errors"].append({"page": number, "error": result["error"]})
+                parsed["ocr_pages"] = sorted(set(parsed.get("ocr_pages", []) + parsed["pending_ocr"]))
+                parsed["pending_ocr"] = []
+                parsed["pages"] = [{"page": n, "text": text} for n, text in sorted(pages.items()) if text.strip()]
+                parsed["empty_pages"] = [n for n in range(1, parsed["page_count"] + 1) if n not in pages]
+                parsed["error"] = None if parsed["pages"] else "No extractable text after OCR"
+                atomic_json(path, parsed)
+                print(json.dumps({"ocr_completed": parsed["sha256"], "pages": len(parsed["pages"]),
+                                  "page_errors": len(parsed["page_errors"])}), flush=True)
+            atomic_json(args.work_dir / "ocr-status.json", {"pending_files": len(pending)})
+            if (args.work_dir / "native-extraction.complete").exists() and not pending:
+                (args.work_dir / "extraction.complete").touch()
+                return
+            time.sleep(3)
+
+
 def embed_loop(args) -> None:
     import chromadb
     from src.embeddings import embed_passages
@@ -148,6 +199,8 @@ def embed_loop(args) -> None:
     })
     ledger_path = args.work_dir / "embedded.json"
     ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {}
+    batch_progress_path = args.work_dir / "embedding-batches.json"
+    batch_progress = json.loads(batch_progress_path.read_text()) if batch_progress_path.exists() else {}
     cache = args.work_dir / "extracted"
     while True:
         records = download_records(args.downloads_db)
@@ -160,30 +213,40 @@ def embed_loop(args) -> None:
             if sha in ledger or not (cache / (sha + ".json")).exists():
                 continue
             parsed = json.loads((cache / (sha + ".json")).read_text())
+            if parsed.get("pending_ocr"):
+                continue
             file = file_by_id[record["id"]]
             if parsed.get("error"):
                 ledger[sha] = {"drive_file_id": file["id"], "error": parsed["error"], "vector_count": 0}
                 atomic_json(ledger_path, ledger)
                 continue
             parts = list(chunks(parsed["pages"]))
-            for offset in range(0, len(parts), 24):
-                batch = parts[offset:offset + 24]
-                texts = [part[2] for part in batch]
-                embeddings = embed_passages(texts, batch_size=24)
-                collection.upsert(
-                    ids=[f"{sha[:24]}_p{page}_c{part}" for page, part, _ in batch],
-                    embeddings=embeddings, documents=texts,
-                    metadatas=[{"parent_id": f"{sha[:24]}_p{page}_c{part}", "filename": file["name"],
-                                "page": page, "source": "approved_drive", "drive_file_id": file["id"],
-                                "drive_path": file["path"], "source_folder_id": inventory["source_folder_id"]}
-                               for page, part, _ in batch],
-                )
+            def embed_batch(item):
+                offset, batch = item
+                vectors = embed_passages([part[2] for part in batch], batch_size=24)
                 time.sleep(0.15)
+                return offset, batch, vectors
+
+            remaining = [(offset, parts[offset:offset + 24]) for offset in range(batch_progress.get(sha, 0), len(parts), 24)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                for offset, batch, embeddings in pool.map(embed_batch, remaining):
+                    collection.upsert(
+                        ids=[f"{sha[:24]}_p{page}_c{part}" for page, part, _ in batch],
+                        embeddings=embeddings, documents=[part[2] for part in batch],
+                        metadatas=[{"parent_id": f"{sha[:24]}_p{page}_c{part}", "filename": file["name"],
+                                    "page": page, "source": "approved_drive", "drive_file_id": file["id"],
+                                    "drive_path": file["path"], "source_folder_id": inventory["source_folder_id"]}
+                                   for page, part, _ in batch],
+                    )
+                    batch_progress[sha] = offset + len(batch)
+                    atomic_json(batch_progress_path, batch_progress)
             ledger[sha] = {"drive_file_id": file["id"], "vector_count": len(parts),
                            "page_count": parsed["page_count"],
                            "char_count": sum(len(p["text"]) for p in parsed["pages"]),
                            "empty_pages": parsed["empty_pages"], "page_errors": parsed["page_errors"], "error": None}
             atomic_json(ledger_path, ledger)
+            batch_progress.pop(sha, None)
+            atomic_json(batch_progress_path, batch_progress)
             progress = True
             print(json.dumps({"embedded_unique_files": len(ledger), "vectors": collection.count(),
                               "file": file["name"]}), flush=True)
@@ -224,7 +287,7 @@ def embed_loop(args) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["extract", "embed"])
+    parser.add_argument("action", choices=["extract", "ocr", "embed"])
     parser.add_argument("--inventory", type=Path, required=True)
     parser.add_argument("--downloads-db", type=Path, required=True)
     parser.add_argument("--work-dir", type=Path, required=True)
@@ -232,7 +295,7 @@ def main():
     parser.add_argument("--follow", action="store_true")
     args = parser.parse_args()
     args.work_dir.mkdir(parents=True, exist_ok=True)
-    (extract_loop if args.action == "extract" else embed_loop)(args)
+    {"extract": extract_loop, "ocr": ocr_loop, "embed": embed_loop}[args.action](args)
 
 
 if __name__ == "__main__":
