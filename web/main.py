@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 import hashlib
 import json
 import logging
+import random
 import re
 import sys
 import threading
@@ -881,11 +882,11 @@ def _custom_simulation_question(
                                 for q in (previous_questions or [])[-15:]],
         )
     elif material is None:
-        material = generate_custom_material(
-            workspace_id,
-            material_type="simulation",
-            language=_lang(language),
-            audience=audience,
+        # No prefetched first question: vary the focus per session, otherwise every learner's
+        # first question comes from the same deterministic retrieval and looks identical.
+        material = generate_custom_simulation(
+            workspace_id, language=_lang(language), audience=audience,
+            variation=random.randrange(5),
         )
     if material.get("hata"):
         return material

@@ -1105,6 +1105,7 @@ def generate_custom_simulation(
     root: Path | None = None,
     previous_questions: list[dict] | None = None,
     focus_topics: list[str] | None = None,
+    variation: int = 0,
 ) -> dict:
     """Generate a domain-adaptive self-assessment scenario from a custom vector corpus.
 
@@ -1119,7 +1120,7 @@ def generate_custom_simulation(
     if focus_topics:
         focus = focus_topics[len(previous_questions or []) % len(focus_topics)]
     else:
-        focus = focuses[len(previous_questions or []) % len(focuses)]
+        focus = focuses[(len(previous_questions or []) + variation) % len(focuses)]
     query = (
         f"{topic_label} realistic decision scenario procedure risk exception "
         f"self assessment {audience} {focus}"
@@ -1234,7 +1235,7 @@ def generate_custom_simulation(
         f"DOCUMENT RELATIONSHIP MAP:\n{_relationship_text(index)}\n\n"
         f"CUSTOM CORPUS CONTEXT:\n{context}"
     )
-    difficulty, style = question_style(len(previous_questions or []))
+    difficulty, style = question_style(len(previous_questions or []) + variation)
     extra = (
         f"\nQuestion style: {style}. Difficulty: {difficulty}. "
         "Keep every option plausible and grounded in the context."

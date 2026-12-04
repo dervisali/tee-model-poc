@@ -820,3 +820,18 @@ def test_warmup_runs_on_app_startup(monkeypatch):
     while not calls and _t.time() < deadline:
         _t.sleep(0.01)
     assert calls
+
+
+def test_first_custom_question_without_prefetch_uses_random_variation(monkeypatch):
+    import src.custom_corpus as cc
+
+    seen = {}
+    monkeypatch.setattr(cc, "pop_ready_prefetched_material", lambda *a, **k: None)
+
+    def fake_generate(ws, **kw):
+        seen.update(kw)
+        return {"hata": "stop"}
+
+    monkeypatch.setattr(cc, "generate_custom_simulation", fake_generate)
+    web_main._custom_simulation_question("ws", language="fr")
+    assert seen["variation"] in range(5)

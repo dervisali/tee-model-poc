@@ -324,3 +324,15 @@ def test_generate_custom_simulation_reports_difficulty(monkeypatch):
     monkeypatch.setattr(custom_corpus, "llm_generate", fake_llm)
     result = custom_corpus.generate_custom_simulation("ws", previous_questions=[{}, {}])
     assert result["difficulty"] == "basic" and "Difficulty: basic" in seen["prompt"]
+
+
+def test_variation_changes_retrieval_focus_for_first_question(monkeypatch):
+    from src import custom_corpus
+
+    queries = []
+    monkeypatch.setattr(custom_corpus, "_load_index", lambda *a, **k: {"topic": {"label": "FOS", "status": "ok"}})
+    monkeypatch.setattr(custom_corpus, "retrieve_custom_context", lambda ws, q, **k: queries.append(q) or [])
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+    for v in range(5):
+        custom_corpus.generate_custom_simulation("ws", variation=v)
+    assert len(set(queries)) == 5
