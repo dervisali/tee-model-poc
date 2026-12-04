@@ -9,6 +9,7 @@ layer, one deployable service). Run:
 from __future__ import annotations
 
 import html
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import logging
@@ -81,7 +82,37 @@ def _evict_sim_sessions(now: float | None = None) -> None:
         )[:excess]:
             SIM_SESSIONS.pop(sid, None)
 
-app = FastAPI(title="Assistant examinateur DELF/DALF")
+
+def _warm_approved_corpus() -> None:
+    """Load the approved corpus' HNSW index before the first user request.
+
+    The first query after a cold start otherwise pays the index load (~15-25 s on the
+    full snapshot). Uses a zero vector, so no embedding API call and no cost.
+    """
+    try:
+        if not settings.ENABLE_APPROVED_DRIVE_CORPUS:
+            return
+        from src.approved_corpus import WORKSPACE_ID, load_index
+        from src.custom_corpus import _get_custom_collection
+
+        vectors = load_index().get("vector_index") or {}
+        collection = _get_custom_collection(WORKSPACE_ID, vector_path=vectors.get("path"),
+                                            version_id=vectors.get("version_id"))
+        collection.query(query_embeddings=[[0.0] * int(vectors.get("embedding_dimension") or settings.EMBEDDING_DIMENSION)],
+                         n_results=1)
+        logging.getLogger(__name__).info("Approved corpus index warmed")
+    except Exception:  # noqa: BLE001 - warm-up is best-effort and must never block startup
+        logging.getLogger(__name__).warning("Approved corpus warm-up failed", exc_info=True)
+
+
+@asynccontextmanager
+async def _lifespan(_app):
+    threading.Thread(target=_warm_approved_corpus, name="corpus-warmup", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Assistant examinateur DELF/DALF", lifespan=_lifespan)
+
 TEMPLATES = Jinja2Templates(directory=str(REPO / "web" / "templates"))
 app.mount("/static", StaticFiles(directory=str(REPO / "web" / "static")), name="static")
 

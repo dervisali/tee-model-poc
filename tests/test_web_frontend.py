@@ -797,3 +797,26 @@ def test_difficulty_label_is_rendered_and_unknown_values_are_dropped(monkeypatch
     html = client.post("/simulasyon/start", data={"language": "fr"}).text
     assert "Niveau avancé" in html
     _reset_sim_cache()
+
+
+def test_warmup_is_noop_when_approved_corpus_disabled_and_never_raises(monkeypatch):
+    monkeypatch.setattr(web_main.settings, "ENABLE_APPROVED_DRIVE_CORPUS", False)
+    web_main._warm_approved_corpus()  # no-op, no exception
+
+    monkeypatch.setattr(web_main.settings, "ENABLE_APPROVED_DRIVE_CORPUS", True)
+    import src.approved_corpus as ac
+
+    monkeypatch.setattr(ac, "load_index", lambda: (_ for _ in ()).throw(RuntimeError("corpus missing")))
+    web_main._warm_approved_corpus()  # failure is swallowed (logged), startup must not break
+
+
+def test_warmup_runs_on_app_startup(monkeypatch):
+    calls = []
+    monkeypatch.setattr(web_main, "_warm_approved_corpus", lambda: calls.append(1))
+    with TestClient(app):
+        pass
+    import time as _t
+    deadline = _t.time() + 2
+    while not calls and _t.time() < deadline:
+        _t.sleep(0.01)
+    assert calls
