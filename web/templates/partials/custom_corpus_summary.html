@@ -27,7 +27,7 @@
     {% for doc in summary.documents[:25] %}
     <div class="rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-emerald-100">
       <div class="font-semibold text-slate-800">{{ doc.filename }}</div>
-      <div class="text-xs text-slate-500">{{ doc.char_count }} caractères · {{ doc.page_count }} pages/diapositives</div>
+      <div class="text-xs text-slate-500">{{ doc.char_count }} caractères{% if doc.page_count %} · {{ doc.page_count }} pages/diapositives{% endif %}</div>
     </div>
     {% endfor %}
   </div>

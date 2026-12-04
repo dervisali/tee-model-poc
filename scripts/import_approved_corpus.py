@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-SUPPORTED = {".pdf", ".docx", ".pptx", ".txt", ".md", ".jpg", ".jpeg", ".png"}
+SUPPORTED = {".pdf", ".docx", ".pptx", ".txt", ".md", ".jpg", ".jpeg", ".png", ".xlsx", ".doc"}
 
 
 def atomic_json(path: Path, value) -> None:
@@ -52,6 +52,27 @@ def extract_one(record: dict, target: str) -> dict:
                         empty_pages.append(number)
                     page.close()
                 total_pages = len(pdf)
+        elif path.suffix.lower() == ".xlsx":
+            import openpyxl
+            workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+            try:
+                for sheet in workbook:
+                    lines = []
+                    for row_number, row in enumerate(sheet.iter_rows(values_only=True), 1):
+                        values = [f"{openpyxl.utils.get_column_letter(col)}={value}" for col, value in enumerate(row, 1) if value is not None]
+                        if values:
+                            lines.append(f"Feuille {sheet.title}, ligne {row_number}: " + "; ".join(values))
+                    for offset in range(0, len(lines), 15):
+                        pages.append({"page": len(pages) + 1, "text": "\n".join(lines[offset:offset + 15])})
+            finally:
+                workbook.close()
+            total_pages = 0  # Worksheet rows are not physical pages.
+        elif path.suffix.lower() == ".doc":
+            import subprocess
+            text = subprocess.run(["textutil", "-convert", "txt", "-stdout", str(path)],
+                                  check=True, capture_output=True, text=True, timeout=90).stdout
+            pages = [{"page": 1, "text": text}] if text.strip() else []
+            total_pages = 0  # Plain-text conversion does not preserve pagination.
         else:
             from src.document_loaders import load_document
 
@@ -208,7 +229,7 @@ def embed_loop(args) -> None:
     from src.config import settings
 
     inventory = json.loads(args.inventory.read_text())
-    file_by_id = {f["id"]: f for f in inventory["files"] if Path(f["name"]).suffix.lower() in SUPPORTED}
+    file_by_id = {f["id"]: f for f in inventory["files"] if Path(f["name"]).suffix.lower() in SUPPORTED and not f["name"].startswith("~$")}
     target = args.work_dir / "corpus"
     target.mkdir(parents=True, exist_ok=True)
     client = chromadb.PersistentClient(path=str(target / "chroma"))
@@ -253,7 +274,7 @@ def embed_loop(args) -> None:
                         ids=[f"{sha[:24]}_p{page}_c{part}" for page, part, _ in batch],
                         embeddings=embeddings, documents=[part[2] for part in batch],
                         metadatas=[{"parent_id": f"{sha[:24]}_p{page}_c{part}", "filename": file["name"],
-                                    "page": page, "source": "approved_drive", "drive_file_id": file["id"],
+                                    "page": page if Path(file["name"]).suffix.lower() not in {".xlsx", ".doc"} else -1, "source": "approved_drive", "drive_file_id": file["id"],
                                     "drive_path": file["path"], "source_folder_id": inventory["source_folder_id"]}
                                    for page, part, _ in batch],
                     )
@@ -280,7 +301,7 @@ def embed_loop(args) -> None:
     documents, skipped = [], []
     for file in inventory["files"]:
         record = records_by_id.get(file["id"])
-        if Path(file["name"]).suffix.lower() not in SUPPORTED:
+        if Path(file["name"]).suffix.lower() not in SUPPORTED or file["name"].startswith("~$"):
             skipped.append({"filename": file["path"], "reason": "Unsupported format", "drive_file_id": file["id"]})
             continue
         result = ledger.get(record["sha256"], {}) if record else {}
