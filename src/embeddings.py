@@ -117,10 +117,19 @@ def embed_passages(texts: list[str], batch_size: int | None = None) -> list[list
 
     output: list[list[float]] = []
     total_batches = (len(texts) + batch_size - 1) // batch_size
+    last_batch_started: float | None = None
 
     for i, start in enumerate(range(0, len(texts), batch_size)):
-        if i > 0 and sleep_between_batches > 0:
-            time.sleep(sleep_between_batches)
+        # Pace start-to-start: batches begin at least `sleep_between_batches`
+        # apart (same configured rate ceiling), but the time the previous API
+        # call already took counts toward that interval instead of being added
+        # on top of it. A fixed sleep after every call stacked the full wait
+        # onto the call latency, so wall time was latency + sleep per batch.
+        if last_batch_started is not None and sleep_between_batches > 0:
+            remaining = sleep_between_batches - (time.monotonic() - last_batch_started)
+            if remaining > 0:
+                time.sleep(remaining)
+        last_batch_started = time.monotonic()
         output.extend(
             _embed(texts[start:start + batch_size], task_type="RETRIEVAL_DOCUMENT")
         )
