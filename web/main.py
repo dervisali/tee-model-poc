@@ -52,7 +52,28 @@ _SIM_CACHE: dict[str, deque[tuple[float, dict]]] = {"tr": deque(), "fr": deque()
 _SIM_FUTURES: dict[str, Future | None] = {"tr": None, "fr": None}
 _SIM_POOL_CURSOR: dict[str, int] = {"tr": 0, "fr": 0}
 _SIM_LOCK = threading.Lock()
+# B4: futures whose result was handed straight to a waiting caller; their
+# done-callback must not also put the result into the shared cache.
+_SIM_CLAIMED: set[Future] = set()
 SIM_SESSIONS: dict[str, dict] = {}
+SIM_SESSION_TTL_S = 6 * 3600
+SIM_SESSIONS_MAX = 1000
+
+
+def _evict_sim_sessions(now: float | None = None) -> None:
+    """B6: bound SIM_SESSIONS by age and count (oldest first)."""
+    now = now or time.time()
+    for sid in [
+        k for k, v in list(SIM_SESSIONS.items())
+        if now - float(v.get("started_at") or 0) > SIM_SESSION_TTL_S
+    ]:
+        SIM_SESSIONS.pop(sid, None)
+    excess = len(SIM_SESSIONS) - SIM_SESSIONS_MAX
+    if excess > 0:
+        for sid, _ in sorted(
+            list(SIM_SESSIONS.items()), key=lambda kv: float(kv[1].get("started_at") or 0)
+        )[:excess]:
+            SIM_SESSIONS.pop(sid, None)
 
 app = FastAPI(title="Assistant examinateur DELF/DALF")
 TEMPLATES = Jinja2Templates(directory=str(REPO / "web" / "templates"))
@@ -587,6 +608,10 @@ def _sim_prefetch_done(language: str, future: Future) -> None:
     with _SIM_LOCK:
         if _SIM_FUTURES.get(language) is future:
             _SIM_FUTURES[language] = None
+        future._sim_cb_ran = True  # type: ignore[attr-defined]
+        if future in _SIM_CLAIMED:
+            _SIM_CLAIMED.discard(future)
+            return
         if isinstance(result, dict) and "hata" not in result:
             bucket = _SIM_CACHE.setdefault(language, deque())
             bucket.append((time.time(), result))
@@ -660,6 +685,10 @@ def _get_or_generate_simulation(
             if cached is result:
                 del bucket[idx]
                 break
+        else:
+            # Callback has not run yet: tell it not to cache what we return.
+            if not getattr(future, "_sim_cb_ran", False):
+                _SIM_CLAIMED.add(future)
     _maybe_ensure_sim_prefetch(lang, exclude_signatures)
     return result
 
@@ -995,6 +1024,7 @@ def simulasyon_start(request: Request, language: str = Form("fr")) -> HTMLRespon
         source="custom_corpus" if custom_workspace_id else "official",
         custom_workspace_id=custom_workspace_id,
     )
+    _evict_sim_sessions()
     SIM_SESSIONS[sid] = session
     resp = _render_sim_session(request, session)
     return _set_sid_cookie(resp, sid, request)
@@ -1064,7 +1094,12 @@ def simulasyon_next(request: Request) -> HTMLResponse:
     if not session:
         return simulasyon_start(request, "fr")
 
-    if not _is_sim_complete(session):
+    # B1: only advance once the current question has been answered, otherwise
+    # /answer (which requires len(answers)==current_index) would drop answers forever.
+    if (
+        not _is_sim_complete(session)
+        and _sim_answer_count(session) > int(session.get("current_index", 0))
+    ):
         session["current_index"] = min(
             int(session.get("current_index", 0)) + 1,
             int(session.get("target_count", SIM_SESSION_SIZE)) - 1,

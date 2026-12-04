@@ -383,6 +383,15 @@ def _write_vector_index(
     }
 
 
+_WORKSPACE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _workspace_write_lock(workspace_id: str) -> threading.Lock:
+    safe = _safe_workspace_id(workspace_id)
+    with _CUSTOM_LOCK:
+        return _WORKSPACE_LOCKS.setdefault(safe, threading.Lock())
+
+
 def save_uploaded_documents(
     workspace_id: str,
     files: list[tuple[str, BinaryIO]],
@@ -391,7 +400,25 @@ def save_uploaded_documents(
     root: Path | None = None,
     version_id: str | None = None,
 ) -> dict:
-    """Parse and index uploaded documents for one isolated workspace."""
+    """Parse and index uploaded documents for one isolated workspace.
+
+    B3: serialized per workspace so the vector store and index.json are never
+    written by two jobs at once (they must always come from the same job).
+    """
+    with _workspace_write_lock(workspace_id):
+        return _save_uploaded_documents_locked(
+            workspace_id, files, topic_hint=topic_hint, root=root, version_id=version_id
+        )
+
+
+def _save_uploaded_documents_locked(
+    workspace_id: str,
+    files: list[tuple[str, BinaryIO]],
+    *,
+    topic_hint: str | None = None,
+    root: Path | None = None,
+    version_id: str | None = None,
+) -> dict:
     wdir = workspace_dir(workspace_id, root=root)
     uploads = _uploads_dir(workspace_id, root=root)
     uploads.mkdir(parents=True, exist_ok=True)
@@ -481,6 +508,17 @@ def _public_job(job: dict) -> dict:
     return clean
 
 
+def _ensure_no_active_index_job(safe_workspace: str) -> None:
+    """B3: refuse a new upload while an indexing job is queued or running."""
+    with _CUSTOM_LOCK:
+        active = _INDEX_JOBS.get(safe_workspace)
+        if active and active.get("status") in {"queued", "running"}:
+            raise ValueError(
+                "Une indexation est déjà en cours pour cet espace de travail. "
+                "Attendez la fin avant de téléverser de nouveaux documents."
+            )
+
+
 def _clear_material_prefetch_for_workspace(workspace_id: str) -> None:
     safe_workspace = _safe_workspace_id(workspace_id)
     with _CUSTOM_LOCK:
@@ -498,6 +536,7 @@ def start_custom_index_job(
 ) -> dict:
     """Save upload streams and index them in the background."""
     safe_workspace = _safe_workspace_id(workspace_id)
+    _ensure_no_active_index_job(safe_workspace)
     job_id = uuid.uuid4().hex[:12]
     pending = _pending_dir(safe_workspace, job_id, root=root)
     pending.mkdir(parents=True, exist_ok=True)
@@ -540,6 +579,13 @@ def start_custom_index_job(
         "error": None,
     }
     with _CUSTOM_LOCK:
+        active = _INDEX_JOBS.get(safe_workspace)
+        if active and active.get("status") in {"queued", "running"}:
+            shutil.rmtree(pending, ignore_errors=True)
+            raise ValueError(
+                "Une indexation est déjà en cours pour cet espace de travail. "
+                "Attendez la fin avant de téléverser de nouveaux documents."
+            )
         _INDEX_JOBS[safe_workspace] = job
         for key in list(_MATERIAL_PREFETCH):
             if key[0] == safe_workspace:
@@ -554,7 +600,9 @@ def start_custom_index_job(
         job_id,
     )
     with _CUSTOM_LOCK:
-        _INDEX_JOBS[safe_workspace]["future"] = future
+        current = _INDEX_JOBS.get(safe_workspace)
+        if current is not None and current.get("job_id") == job_id:
+            current["future"] = future
     return _public_job(job)
 
 
@@ -568,7 +616,8 @@ def _run_custom_index_job(
     started = time.perf_counter()
     with _CUSTOM_LOCK:
         job = _INDEX_JOBS.get(workspace_id)
-        if job:
+        # B2: a superseded job must not mutate the newer job's record.
+        if job and job.get("job_id") == job_id:
             job["status"] = "running"
             job["message"] = "Lecture des documents et création de l’index vectoriel."
             job["started_at"] = time.time()
@@ -595,14 +644,6 @@ def _run_custom_index_job(
                 job["summary"] = summary
                 job["completed_at"] = time.time()
                 job["duration_s"] = duration
-
-        start_custom_material_prefetch(
-            workspace_id,
-            material_type="simulation",
-            language="fr",
-            audience="apprenants",
-            root=root,
-        )
     except Exception as exc:  # noqa: BLE001 - recorded for status polling
         duration = round(time.perf_counter() - started, 3)
         with _CUSTOM_LOCK:
@@ -615,6 +656,23 @@ def _run_custom_index_job(
                 job["duration_s"] = duration
     finally:
         shutil.rmtree(_pending_dir(workspace_id, job_id, root=root), ignore_errors=True)
+
+    # B5: best-effort prefetch runs outside the indexing try-block so a failure
+    # here can never regress a "complete" job to "error".
+    with _CUSTOM_LOCK:
+        job = _INDEX_JOBS.get(workspace_id)
+        indexed_ok = bool(job and job.get("job_id") == job_id and job.get("status") == "complete")
+    if indexed_ok:
+        try:
+            start_custom_material_prefetch(
+                workspace_id,
+                material_type="simulation",
+                language="fr",
+                audience="apprenants",
+                root=root,
+            )
+        except Exception:  # noqa: BLE001 - prefetch is best-effort
+            pass
 
 
 def get_custom_index_status(workspace_id: str, *, root: Path | None = None) -> dict:

@@ -34,6 +34,24 @@ logger = logging.getLogger(__name__)
 _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tee-gen")
 _jobs: dict[str, dict[str, Any]] = {}
 _lock = threading.Lock()
+_MAX_JOBS = 500
+_FINISHED_TTL_S = 3600.0
+
+
+def _prune_jobs_locked(now: float) -> None:
+    """Drop finished jobs past their TTL, then oldest finished beyond the cap. Caller holds _lock."""
+    for jid in [
+        j for j, e in _jobs.items()
+        if e["status"] in ("done", "error") and e["completed_at"] and now - e["completed_at"] > _FINISHED_TTL_S
+    ]:
+        _jobs.pop(jid, None)
+    excess = len(_jobs) - _MAX_JOBS
+    if excess > 0:
+        finished = sorted(
+            (e["completed_at"] or 0.0, j) for j, e in _jobs.items() if e["status"] in ("done", "error")
+        )
+        for _, jid in finished[:excess]:
+            _jobs.pop(jid, None)
 
 
 def submit_job(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> str:
@@ -55,6 +73,7 @@ def submit_job(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> str:
         return fn(*args, **kwargs)
 
     with _lock:
+        _prune_jobs_locked(time.time())
         _jobs[job_id] = {
             "status": "queued",
             "future": None,
@@ -120,7 +139,7 @@ def wait_for_job(
     Streamlit spinner içinden çağrılmak üzere blocking bekleme.
     timeout aşılırsa son bilinen durumu döner ("running" olabilir).
     """
-    deadline = (time.time() + timeout) if timeout else None
+    deadline = (time.time() + timeout) if timeout is not None else None
     while True:
         status = get_status(job_id)
         if status["status"] in ("done", "error", "unknown"):

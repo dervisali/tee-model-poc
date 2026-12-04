@@ -548,3 +548,65 @@ def test_simulation_seed_pool_sources_exist_in_corpus():
         assert scenario["kaynak_chunk_indeksleri"]
         missing = [src for src in scenario["kaynak_chunk_indeksleri"] if src not in parents]
         assert missing == []
+
+
+def test_sim_result_claimed_by_waiter_is_not_cached_again(monkeypatch):
+    """B4: a result returned to a waiting caller must not also land in the cache."""
+    import threading
+    from concurrent.futures import Future
+    from web import main
+
+    main._SIM_CACHE["fr"].clear()
+    main._SIM_CLAIMED.clear()
+    monkeypatch.setattr(main, "_get_seed_simulation", lambda *a, **k: None)
+    monkeypatch.setattr(main, "_maybe_ensure_sim_prefetch", lambda *a, **k: None)
+    scenario = {"senaryo_basligi": "t", "kaynak_chunk_indeksleri": [1]}
+    fut: Future = Future()
+    main._SIM_FUTURES["fr"] = fut
+    fut.add_done_callback(lambda f: main._sim_prefetch_done("fr", f))
+
+    started = threading.Event()
+    out = {}
+
+    def waiter():
+        started.set()
+        out["r"] = main._get_or_generate_simulation("fr")
+
+    t = threading.Thread(target=waiter)
+    t.start()
+    started.wait()
+    fut.set_result(scenario)
+    t.join(5)
+    assert out["r"] is scenario
+    assert len(main._SIM_CACHE["fr"]) == 0
+    assert not main._SIM_CLAIMED
+
+
+def test_sim_sessions_are_evicted_by_age_and_count(monkeypatch):
+    import time
+    from web import main
+
+    main.SIM_SESSIONS.clear()
+    now = time.time()
+    main.SIM_SESSIONS["old"] = {"started_at": now - main.SIM_SESSION_TTL_S - 10}
+    monkeypatch.setattr(main, "SIM_SESSIONS_MAX", 2)
+    for i in range(4):
+        main.SIM_SESSIONS[f"s{i}"] = {"started_at": now - 4 + i}
+    main._evict_sim_sessions(now)
+    assert set(main.SIM_SESSIONS) == {"s2", "s3"}
+    main.SIM_SESSIONS.clear()
+
+
+def test_job_queue_prunes_finished_and_zero_timeout_returns(monkeypatch):
+    import time
+    from src import job_queue
+
+    jid = job_queue.submit_job(lambda: 1)
+    assert job_queue.wait_for_job(jid, timeout=5)["status"] == "done"
+    # timeout=0 must return immediately rather than wait forever
+    never = job_queue.submit_job(time.sleep, 0.3)
+    assert job_queue.wait_for_job(never, timeout=0)["status"] in ("queued", "running", "done")
+    with job_queue._lock:
+        job_queue._jobs[jid]["completed_at"] = time.time() - job_queue._FINISHED_TTL_S - 1
+    job_queue.submit_job(lambda: 2)
+    assert job_queue.get_status(jid)["status"] == "unknown"

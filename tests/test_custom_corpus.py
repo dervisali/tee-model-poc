@@ -233,3 +233,20 @@ def test_custom_generation_normalizes_sources_and_single_correct_answer():
     assert result["secenekler"][1]["kaynak_chunk_indeksleri"] == ["doc1_par0"]
     assert [option["dogru_mu"] for option in result["secenekler"]] == [False, True]
     assert result["dogru_cevap_id"] == "b"
+
+
+def test_upload_rejected_while_index_job_active(tmp_path):
+    import io
+    import pytest
+    from src import custom_corpus
+
+    ws = "b3-ws"
+    with custom_corpus._CUSTOM_LOCK:
+        custom_corpus._INDEX_JOBS[ws] = {"job_id": "x", "status": "running"}
+    try:
+        with pytest.raises(ValueError):
+            custom_corpus.start_custom_index_job(ws, [("a.txt", io.BytesIO(b"hello"))], root=tmp_path)
+        assert not list(tmp_path.rglob("pending_uploads/*"))
+    finally:
+        with custom_corpus._CUSTOM_LOCK:
+            custom_corpus._INDEX_JOBS.pop(ws, None)
