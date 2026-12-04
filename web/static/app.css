@@ -36,3 +36,12 @@ html, body { height: 100%; }
   border: 1px solid #d6e2f5; white-space: nowrap;
 }
 .cite-chip::before { content: "📄"; margin-right: 4px; font-size: 10px; }
+
+/* Simulation controls keep their visible labels independent of model IDs. */
+.sim-option:focus-visible { outline: 3px solid #adc4ea; outline-offset: 3px; }
+.sim-option:disabled { cursor: default; }
+.sim-option.htmx-request { opacity: .65; }
+@media (prefers-reduced-motion: reduce) {
+  .rise, .stream-cursor { animation: none; }
+  .sim-option { transition: none; }
+}

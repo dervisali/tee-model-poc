@@ -4,6 +4,19 @@ import time
 from src import custom_corpus
 
 
+def test_source_evidence_resolves_only_the_active_workspace(tmp_path, monkeypatch):
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+    monkeypatch.setattr(custom_corpus, "CUSTOM_CORPUS_ROOT", tmp_path)
+    custom_corpus.save_uploaded_documents("first", [("first.txt", BytesIO(b"First corpus language teaching."))], root=tmp_path)
+    custom_corpus.save_uploaded_documents("second", [("second.txt", BytesIO(b"Second corpus warehouse procedure."))], root=tmp_path)
+    first = custom_corpus.get_custom_source_evidence("first", ["doc1_par0", "not-a-source"])
+    second = custom_corpus.get_custom_source_evidence("second", ["doc1_par0"])
+    assert len(first) == 1 and first[0]["filename"] == "first.txt"
+    assert first[0]["excerpt"] == "First corpus language teaching."
+    assert second[0]["filename"] == "second.txt"
+    assert "First corpus" not in second[0]["excerpt"]
+
+
 def _wait_until(predicate, timeout_s: float = 3.0):
     deadline = time.time() + timeout_s
     last = None

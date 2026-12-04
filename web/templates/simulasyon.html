@@ -17,7 +17,9 @@
     </p>
   </div>
   <form>
-    <input type="hidden" name="language" value="fr">
+    <label class="mr-2 inline-flex items-center gap-2 text-sm text-slate-600">Langue
+      <select name="language" class="rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm"><option value="fr">FR</option><option value="tr">TR</option></select>
+    </label>
     <button type="button"
             hx-post="/simulasyon/start" hx-include="closest form" hx-target="#sim-result" hx-swap="innerHTML"
             hx-on::before-request="document.getElementById('sim-result').innerHTML=document.getElementById('sim-loading').innerHTML"
@@ -27,7 +29,7 @@
   </form>
 </div>
 
-<div id="sim-result" class="mt-6">
+<div id="sim-result" class="mt-6" aria-live="polite">
   {% if session %}
     <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

@@ -102,6 +102,25 @@ def test_mobile_navigation_links_are_rendered():
     assert "Développement : Derviş Ali Çelik" in response.text
 
 
+def test_model_option_ids_show_letters_and_keep_answer_submission(monkeypatch):
+    _reset_sim_cache()
+    question = _scenario(1)
+    question["secenekler"][0]["id"] = "option_a"
+    question["secenekler"][1]["id"] = "option_b"
+    monkeypatch.setattr(web_main, "_get_or_generate_simulation", lambda *a, **k: question)
+    monkeypatch.setattr(web_main, "_maybe_ensure_sim_prefetch", lambda *a, **k: None)
+    client = TestClient(app)
+    result = client.post("/simulasyon/start", data={"language": "fr"})
+    assert '>A</span>' in result.text and '>B</span>' in result.text
+    assert '>option_a</span>' not in result.text
+    result = client.post("/simulasyon/answer", data={"option_id": "option_a"})
+    assert "Bonne réponse" in result.text
+    session = next(iter(web_main.SIM_SESSIONS.values()))
+    assert session["answers"][0]["selected_id"] == "option_a"
+    assert session["answers"][0]["selected_label"] == "A"
+    _reset_sim_cache()
+
+
 def test_custom_corpus_upload_and_generate_flow(monkeypatch, tmp_path):
     import src.custom_corpus as custom_corpus
 
@@ -316,7 +335,7 @@ def test_custom_simulation_advances_to_second_question(monkeypatch, tmp_path):
 
     answered = client.post("/simulasyon/answer", data={"option_id": "a"})
     assert answered.status_code == 200
-    assert "Sonraki Soru" in answered.text
+    assert "Question suivante" in answered.text
 
     second = client.post("/simulasyon/next")
     assert second.status_code == 200
@@ -485,12 +504,12 @@ def test_simulation_session_tracks_answer_progress_and_summary(monkeypatch):
 
     assert response.status_code == 200
     assert "Soru 1/5" in response.text
-    assert "Üretilmiş · doğrulama bekliyor" in response.text
+    assert "Uzman incelemesi bekliyor" in response.text
     assert "src_1" in response.text
 
     response = client.post("/simulasyon/answer", data={"option_id": "b"})
-    assert "✗ Yanlış" in response.text
-    assert "Doğru sınavcı muhakemesi" in response.text
+    assert "Yanlış yanıt" in response.text
+    assert "Beklenen gerekçe" in response.text
     assert "Tuzak açıklaması 1" in response.text
 
     for i in range(2, 6):

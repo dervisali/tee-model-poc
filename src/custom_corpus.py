@@ -914,6 +914,29 @@ def retrieve_custom_context(
     return hits
 
 
+def get_custom_source_evidence(workspace_id: str, source_ids: list[str]) -> list[dict]:
+    """Resolve existing citation IDs to the active corpus's real text and metadata.
+
+    Presentation only: this does not alter citation normalization or grounding.
+    """
+    if not source_ids:
+        return []
+    index = _load_index(workspace_id)
+    vectors = index.get("vector_index") or {}
+    collection = _get_custom_collection(workspace_id, vector_path=vectors.get("path"),
+                                        version_id=vectors.get("version_id"))
+    result = collection.get(ids=list(dict.fromkeys(source_ids)), include=["documents", "metadatas"])
+    by_id = {}
+    for pid, text, metadata in zip(result["ids"], result["documents"], result["metadatas"]):
+        drive_id = metadata.get("drive_file_id")
+        filename = metadata.get("filename", "Document")
+        title = re.sub(r"_000\d.*$", "", Path(filename).stem).replace("_", " ")
+        by_id[pid] = {"parent_id": pid, "filename": filename, "title": title,
+                     "page": metadata.get("page") if metadata.get("page", -1) != -1 else None,
+                     "excerpt": text, "url": f"https://drive.google.com/file/d/{drive_id}/view" if drive_id else None}
+    return [by_id[pid] for pid in dict.fromkeys(source_ids) if pid in by_id]
+
+
 def _context_text(chunks: list[dict]) -> tuple[str, list[str]]:
     parts: list[str] = []
     ids: list[str] = []

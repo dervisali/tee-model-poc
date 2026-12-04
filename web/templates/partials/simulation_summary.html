@@ -5,15 +5,15 @@
   <div class="bg-brand-800 text-white px-5 py-5">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
-        <div class="text-[11px] uppercase tracking-wide text-brand-200">Pratik oturumu tamamlandı</div>
-        <h2 class="mt-1 text-lg font-semibold">Sonuç: {{ score }}/{{ total }} doğru · {{ pct }}%</h2>
+        <div class="text-xs uppercase tracking-wide text-brand-200">{{ 'Session terminée' if session.language == 'fr' else 'Pratik oturumu tamamlandı' }}</div>
+        <h2 class="mt-1 text-lg font-semibold">{{ 'Résultat :' if session.language == 'fr' else 'Sonuç:' }} {{ score }}/{{ total }} {{ 'correctes ·' if session.language == 'fr' else 'doğru ·' }} {{ pct }}%</h2>
       </div>
       <form>
         <input type="hidden" name="language" value="{{ session.language }}">
         <button type="button"
                 hx-post="/simulasyon/reset" hx-include="closest form" hx-target="#sim-result" hx-swap="innerHTML"
                 class="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-sm font-semibold text-brand-800 hover:bg-brand-50 transition">
-          Yeni Oturum
+          {{ 'Nouvelle session' if session.language == 'fr' else 'Yeni Oturum' }}
         </button>
       </form>
     </div>
@@ -22,22 +22,22 @@
   <div class="p-5 space-y-5">
     <div class="grid gap-3 sm:grid-cols-3">
       <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <div class="text-[11px] uppercase tracking-wide text-slate-500">Doğru</div>
+        <div class="text-xs uppercase tracking-wide text-slate-500">{{ 'Correct' if session.language == 'fr' else 'Doğru' }}</div>
         <div class="mt-1 text-2xl font-semibold text-emerald-700">{{ score }}</div>
       </div>
       <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <div class="text-[11px] uppercase tracking-wide text-slate-500">Yanlış</div>
+        <div class="text-xs uppercase tracking-wide text-slate-500">{{ 'Incorrect' if session.language == 'fr' else 'Yanlış' }}</div>
         <div class="mt-1 text-2xl font-semibold text-rose-700">{{ total - score }}</div>
       </div>
       <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-        <div class="text-[11px] uppercase tracking-wide text-slate-500">Durum</div>
-        <div class="mt-1 text-sm font-semibold text-slate-800">Üretilmiş · uzman onayı bekler</div>
+        <div class="text-xs uppercase tracking-wide text-slate-500">{{ 'Statut' if session.language == 'fr' else 'Durum' }}</div>
+        <div class="mt-1 text-sm font-semibold text-slate-800">{{ 'Validation experte en attente' if session.language == 'fr' else 'Üretilmiş · uzman onayı bekler' }}</div>
       </div>
     </div>
 
     {% if weak_topics %}
       <section>
-        <h3 class="text-sm font-semibold text-slate-900">Gelişim alanları</h3>
+        <h3 class="text-sm font-semibold text-slate-900">{{ 'À retravailler' if session.language == 'fr' else 'Gelişim alanları' }}</h3>
         <div class="mt-2 flex flex-wrap gap-1.5">
           {% for topic in weak_topics %}
             <span class="cite-chip">{{ topic }}</span>
@@ -47,26 +47,32 @@
     {% endif %}
 
     <section>
-      <h3 class="text-sm font-semibold text-slate-900">Yanıt dökümü</h3>
+      <h3 class="text-sm font-semibold text-slate-900">{{ 'Vos réponses' if session.language == 'fr' else 'Yanıt dökümü' }}</h3>
       <div class="mt-3 space-y-3">
         {% for a in session.answers %}
           <div class="rounded-xl border {% if a.correct %}border-emerald-200 bg-emerald-50{% else %}border-rose-200 bg-rose-50{% endif %} p-3">
             <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <p class="text-[13px] font-semibold text-slate-900">Soru {{ loop.index }} · {{ a.title }}</p>
-                <p class="mt-1 text-[12px] text-slate-600">Seçiminiz: {{ a.selected_id }} · {{ a.selected_text }}</p>
+                <p class="text-base font-semibold text-slate-900">{{ 'Question' if session.language == 'fr' else 'Soru' }} {{ loop.index }} · {{ a.title }}</p>
+                <p class="mt-1 text-sm text-slate-600">{{ 'Votre choix :' if session.language == 'fr' else 'Seçiminiz:' }} {{ a.selected_label }} · {{ a.selected_text }}</p>
                 {% if not a.correct %}
-                  <p class="mt-1 text-[12px] text-slate-600">Doğru cevap: {{ a.correct_id }} · {{ a.correct_text }}</p>
+                  <p class="mt-1 text-sm text-slate-600">{{ 'Bonne réponse :' if session.language == 'fr' else 'Doğru cevap:' }} {{ a.correct_label }} · {{ a.correct_text }}</p>
                 {% endif %}
               </div>
               <span class="inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold {% if a.correct %}bg-emerald-100 text-emerald-700{% else %}bg-rose-100 text-rose-700{% endif %}">
-                {% if a.correct %}Doğru{% else %}Yanlış{% endif %}
+                {% if a.correct %}{{ 'Correct' if session.language == 'fr' else 'Doğru' }}{% else %}{{ 'Incorrect' if session.language == 'fr' else 'Yanlış' }}{% endif %}
               </span>
             </div>
             {% if a.learning_objective %}
-              <p class="mt-2 text-[12px] text-slate-600">{{ a.learning_objective }}</p>
+              <p class="mt-2 text-sm text-slate-600">{{ a.learning_objective }}</p>
             {% endif %}
-            {% if a.sources %}
+            {% if a.source_documents %}
+              <div class="mt-3 space-y-2">
+                {% for source in a.source_documents %}
+                  <p class="text-sm text-slate-600">{% if source.url %}<a href="{{ source.url }}" target="_blank" rel="noopener" class="underline underline-offset-4">{{ source.title }}</a>{% else %}{{ source.title }}{% endif %}{% if source.page %} · p. {{ source.page }}{% endif %}</p>
+                {% endfor %}
+              </div>
+            {% elif a.sources %}
               <div class="mt-2 flex flex-wrap gap-1.5">
                 {% for src in a.sources %}
                   <span class="cite-chip">{{ src }}</span>

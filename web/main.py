@@ -816,7 +816,7 @@ def _custom_simulation_question(
     language: str,
     audience: str = "apprenants",
 ) -> dict:
-    from src.custom_corpus import generate_custom_material, pop_ready_prefetched_material
+    from src.custom_corpus import generate_custom_material, get_custom_source_evidence, pop_ready_prefetched_material
 
     material = pop_ready_prefetched_material(
         workspace_id,
@@ -832,7 +832,14 @@ def _custom_simulation_question(
             language=_lang(language),
             audience=audience,
         )
-    return _custom_sim_to_session_question(material)
+    if material.get("hata"):
+        return material
+    question = _custom_sim_to_session_question(material)
+    evidence = get_custom_source_evidence(workspace_id, question["kaynak_chunk_indeksleri"])
+    if not evidence:
+        return {"hata": "Les passages sources de cette question sont indisponibles. Veuillez réessayer."}
+    question["source_documents"] = evidence
+    return question
 
 
 def _custom_sim_to_session_question(material: dict) -> dict:
@@ -1002,6 +1009,13 @@ def _correct_option(question: dict) -> dict | None:
     return None
 
 
+def _option_display_label(question: dict, option_id: str) -> str:
+    for position, option in enumerate(question.get("secenekler") or []):
+        if str(option.get("id", "")).casefold() == str(option_id).casefold():
+            return chr(65 + position)
+    return ""
+
+
 def _sim_weak_topics(session: dict) -> list[str]:
     topics: list[str] = []
     for answer in session.get("answers", []):
@@ -1126,14 +1140,17 @@ def simulasyon_answer(
                 "question_index": int(session.get("current_index", 0)),
                 "title": question.get("senaryo_basligi"),
                 "selected_id": option_id,
+                "selected_label": _option_display_label(question, option_id),
                 "selected_text": selected.get("metin"),
                 "correct": answered["correct"],
                 "correct_id": correct.get("id") if correct else None,
+                "correct_label": _option_display_label(question, correct.get("id")) if correct else "",
                 "correct_text": correct.get("metin") if correct else None,
                 "feedback": selected.get("geri_bildirim"),
                 "result": selected.get("sonuc"),
                 "learning_objective": question.get("ogrenme_hedefi"),
                 "sources": list(question.get("kaynak_chunk_indeksleri") or []),
+                "source_documents": question.get("source_documents") or [],
             }
         )
 
