@@ -1,7 +1,7 @@
 {% extends "base.html" %}
-{% block title %}Asistan · DELF/DALF Sınavcı Asistanı{% endblock %}
-{% block heading %}Asistan{% endblock %}
-{% block subheading %}Korpus-temelli sorular · yanıtlar kaynaklarıyla birlikte gelir{% endblock %}
+{% block title %}Assistant · Assistant examinateur DELF/DALF{% endblock %}
+{% block heading %}Assistant{% endblock %}
+{% block subheading %}Questions fondées sur le corpus · réponses avec sources{% endblock %}
 
 {% block content %}
 <div class="flex flex-col" style="min-height: calc(100vh - 11rem)">
@@ -10,10 +10,10 @@
   <div id="chat-log" class="flex-1 space-y-6">
     <div id="empty-state" class="rounded-2xl border border-dashed border-slate-300 bg-white/60 p-8 text-center">
       <div class="text-3xl mb-2">💬</div>
-      <h2 class="text-base font-semibold text-slate-800">DELF/DALF değerlendirmesi hakkında soru sorun</h2>
+      <h2 class="text-base font-semibold text-slate-800">Posez une question sur l’évaluation DELF/DALF</h2>
       <p class="mt-1 text-sm text-slate-500 max-w-md mx-auto">
-        Grille kriterleri, descripteur'lar, çift düzeltme ve metodoloji.
-        Her yanıt yalnızca resmi korpusa dayandırılır ve kaynaklarıyla gösterilir.
+        Grilles, descripteurs, double correction et méthodologie.
+        Chaque réponse s’appuie uniquement sur le corpus et affiche ses sources.
       </p>
       <div class="mt-5 flex flex-wrap justify-center gap-2">
         {% for ex in examples %}
@@ -30,23 +30,23 @@
     <form id="chat-form" class="rounded-2xl border border-slate-200 bg-white shadow-card p-2.5">
       <div class="flex items-end gap-2">
         <textarea id="msg" name="message" rows="1" required
-                  placeholder="Sorunuzu yazın… (ör. «Çift düzeltmede görüş ayrılığı nasıl çözülür?»)"
+                  placeholder="Écrivez votre question… (ex. « Comment résoudre un désaccord lors de la double correction ? »)"
                   class="flex-1 resize-none bg-transparent px-3 py-2 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none max-h-40"
                   oninput="autogrow(this)"
                   onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();document.getElementById('chat-form').requestSubmit();}"></textarea>
         <select name="language" class="rounded-lg border border-slate-200 bg-slate-50 px-2 py-2 text-xs text-slate-600 focus:outline-none">
-          <option value="tr">TR</option>
           <option value="fr">FR</option>
+          <option value="tr">TR</option>
         </select>
         <button type="submit"
                 class="send-btn inline-flex items-center gap-1.5 rounded-xl bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 transition">
           <span class="htmx-indicator h-3.5 w-3.5 rounded-full border-2 border-white/40 border-t-white animate-spin"></span>
-          Gönder
+          Envoyer
         </button>
       </div>
     </form>
     <p class="mt-2 text-center text-[11px] text-slate-400">
-      Yanıtlar yalnızca korpusa dayandırılır; kaynak bulunamazsa asistan yanıt vermez.
+      Les réponses sont fondées uniquement sur le corpus ; sans source pertinente, l’assistant refuse de répondre.
     </p>
   </div>
 </div>
@@ -113,7 +113,7 @@
         block.querySelector('.stream-cursor')?.remove();
       }
     } catch(err){
-      answerEl.innerHTML = '<p class="text-rose-600 text-sm">Bağlantı hatası. Lütfen tekrar deneyin.</p>';
+      answerEl.innerHTML = '<p class="text-rose-600 text-sm">Erreur de connexion. Veuillez réessayer.</p>';
     } finally {
       btn.classList.remove('htmx-request');
       scrollChat();

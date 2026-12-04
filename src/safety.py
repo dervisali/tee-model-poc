@@ -221,13 +221,14 @@ def enforce_grounding(
 ) -> OutputVerdict:
     """Ungrounded yanıtı reddeder (kapı açıkken).
 
-    `citation_report` `chatbot._citation_report()` çıktısıdır. `passed` True ise
-    yanıt olduğu gibi servis edilir. Değilse:
+    `citation_report` `chatbot._citation_report()` çıktısıdır.
+    `grounding_passed` / `passed` True ise yanıt olduğu gibi servis edilir.
+    M4 için daha sıkı olan `citation_accuracy_passed` ayrı ölçülür. Değilse:
       - ENABLE_GROUNDING_GATE açık → yanıt reddetme metniyle DEĞİŞTİRİLİR (allowed=False).
       - kapalı → eski davranış: yanıt aynen geçer (çağıran uyarı ekleyebilir).
     """
     lang = language if language in ("tr", "fr") else "tr"
-    if citation_report.get("passed"):
+    if citation_report.get("grounding_passed", citation_report.get("passed")):
         return OutputVerdict(allowed=True, answer=answer, citation_report=citation_report)
 
     if not settings.ENABLE_GROUNDING_GATE:

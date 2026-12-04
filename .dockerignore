@@ -19,17 +19,21 @@ scratch.py
 *.docx
 *.key
 *.pptx
+*.png
 docs/
 evaluation/
 logs/
 output/
 screenshots/
+skills-lock.json
 tests/
+.custom_corpora/
 
 # Korpus imaja GÖMÜLMEZ (Phase 1) — durağanlaşmayı önler, GCS senkronizasyonunu zorunlu kılar.
 # Yerel docker-compose, ./chroma_db bind-mount'u ile korpusu yine de görür.
 chroma_db/
 chroma_db_enriched/
+chroma_db_deploy/
 .chroma_staging/
 new_docs/
 new_docs_subset/

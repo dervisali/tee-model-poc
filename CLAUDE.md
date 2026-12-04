@@ -103,9 +103,9 @@ User query
 
 ## Known Issues
 
-- **Milestones M3/M4 — MEASURED 2026-06-07, both clear their numeric gates (engineering-grade; read the caveats below before quoting these).** Eval = `evaluation/delf_questions.json` (50 bilingual Q&A).
+- **Milestones M3/M4 — M3 measured; strict M4 requires remeasurement (engineering-grade; read the caveats below before quoting these).** Eval = `evaluation/delf_questions.json` (50 bilingual Q&A).
   - **M3** (top-3 source recall ≥90%): **93%** (recall@5 = 0.95) on the 50-Q eval. ⚠️ Achieved ONLY with the source-recall levers now enabled in `.env` (`ENABLE_AUTO_METADATA_FILTER`, `ENABLE_SOURCE_HINTS`, `ENABLE_SOURCE_DIVERSIFICATION`); the committed config *defaults* (levers off) still give ~70%. Artifacts: `evaluation/results/recall_baseline_*.json`, `lever_sweep_*.json`.
-  - **M4** (citation accuracy ≥95%): **96% (48/50)** after the d39 input-classifier + d03 citation-gate fixes (commit `e217f42`). Deterministic floor ~94% (those two fixes are tested); ~1 pt rides on generation variance. d04/d40 still fail — model emits 0 citations despite correct retrieval (needs generation-prompt work, not gate changes). Artifact: `evaluation/results/citation_grounding_*.json`.
+  - **M4** (citation accuracy ≥95%): previous 96% (48/50) runs used the relaxed serving-grounding boolean. The code now separates `grounding_passed` from strict `citation_accuracy_passed`; rerun `scripts.measure_citation_grounding` before quoting M4.
   - **⚠️ Provenance:** the eval ground truth is **AI-validated, NOT expert-validated** (no DELF examiner sign-off — by project decision). These are **engineering metrics**, not a formal certification: `scripts.apply_expert_validation` rejects the AI-marked review (guard), so `delf_questions.validated.json` + the cert manifest do **not** exist. **Unsupervised-production = still 🔴 NO-GO** (see `PRODUCTION_READINESS.md`).
   - **DB-read caution:** direct ChromaDB reads can mutate `chroma.sqlite3`. Measure against a **disposable copy** and verify the live DB hash is unchanged (pattern in `scripts/lever_sweep.py`).
 - **App header says "TEE"** — The main title still shows the old acronym; DELF rebrand of the header is pending.

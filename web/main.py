@@ -12,7 +12,13 @@ import html
 import json
 import re
 import sys
+import threading
+import time
 import uuid
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
+from copy import deepcopy
+from functools import lru_cache
 from pathlib import Path
 
 from markupsafe import Markup
@@ -21,7 +27,7 @@ REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from fastapi import FastAPI, Form, Request  # noqa: E402
+from fastapi import FastAPI, File, Form, Request, UploadFile  # noqa: E402
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from fastapi.templating import Jinja2Templates  # noqa: E402
@@ -35,21 +41,34 @@ HISTORY: dict[str, list[dict]] = {}
 HISTORY_CAP = 12
 STREAM_SEP = "\x1e"
 
-app = FastAPI(title="DELF/DALF Sınavcı Asistanı")
+SIM_CACHE_MAX = 3
+SIM_SESSION_SIZE = 5
+SIM_PREFETCH_TTL_S = 900
+SIM_POST_WAIT_S = 45
+CUSTOM_MATERIAL_PREFETCH_WAIT_S = 0.75
+SIM_POOL_PATH = REPO / "web" / "data" / "simulation_seed_pool.json"
+_SIM_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sim-prefetch")
+_SIM_CACHE: dict[str, deque[tuple[float, dict]]] = {"tr": deque(), "fr": deque()}
+_SIM_FUTURES: dict[str, Future | None] = {"tr": None, "fr": None}
+_SIM_POOL_CURSOR: dict[str, int] = {"tr": 0, "fr": 0}
+_SIM_LOCK = threading.Lock()
+SIM_SESSIONS: dict[str, dict] = {}
+
+app = FastAPI(title="Assistant examinateur DELF/DALF")
 TEMPLATES = Jinja2Templates(directory=str(REPO / "web" / "templates"))
 app.mount("/static", StaticFiles(directory=str(REPO / "web" / "static")), name="static")
 
 EXAMPLES = [
-    "Çift düzeltmede görüş ayrılığı nasıl çözülür?",
-    "Halo etkisi (effet de halo) nedir?",
-    "DELF B2 sözlü üretiminde hangi kriterler değerlendirilir?",
+    "Comment résoudre un désaccord lors de la double correction ?",
+    "Qu’est-ce que l’effet de halo dans l’évaluation ?",
+    "Quels critères évalue-t-on en production orale DELF B2 ?",
 ]
 
 # slug -> (heading, subheading) for the not-yet-rebuilt tabs (internal/dev tools)
 STUBS = {
-    "optimizer": ("Prompt Optimizer", "A/B prompt varyantları ve LLM-yargıç skorları"),
-    "veritabani": ("Veritabanı Gezgini", "Korpus chunk'larını arama ve inceleme"),
-    "veri": ("Veri Yükleme & İşleme", "Belge yükleme, parçalama, gömme"),
+    "optimizer": ("Optimiseur de prompts", "Variantes A/B et scores du juge LLM"),
+    "veritabani": ("Explorateur de base", "Recherche et inspection des fragments du corpus"),
+    "veri": ("Import & traitement", "Téléversement, segmentation et vectorisation des documents"),
 }
 
 
@@ -100,39 +119,74 @@ def _remember(hist: list[dict], user_text: str, answer: str) -> None:
     del hist[:-HISTORY_CAP]
 
 
+def _set_sid_cookie(response, sid: str, request: Request):
+    """Keep the session identifier HTTP-only and secure in production."""
+    response.set_cookie(
+        "sid",
+        sid,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        max_age=86400,
+    )
+    return response
+
+
 @app.get("/asistan", response_class=HTMLResponse)
 def asistan(request: Request) -> HTMLResponse:
     ctx = base_ctx(request, "asistan")
     ctx["examples"] = EXAMPLES
     resp = TEMPLATES.TemplateResponse(request, "asistan.html", ctx)
-    resp.set_cookie("sid", _sid(request), httponly=True, samesite="lax")
-    return resp
+    return _set_sid_cookie(resp, _sid(request), request)
 
 
 @app.post("/chat", response_class=HTMLResponse)
-def chat(request: Request, message: str = Form(...), language: str = Form("tr")) -> HTMLResponse:
+def chat(request: Request, message: str = Form(...), language: str = Form("fr")) -> HTMLResponse:
     """Non-streaming fallback (kept for no-JS / progressive enhancement)."""
     sid = _sid(request)
     text = message.strip()
     hist = HISTORY.setdefault(sid, [])
-    gen, sources = chat_stream(text, history=list(hist), language=_lang(language), session_id=sid)
-    answer = "".join(gen)
+    custom_state = _custom_corpus_state_for_request(request)
+    if custom_state.get("status") == "complete":
+        from src.custom_corpus import answer_custom_question
+
+        custom_answer = answer_custom_question(_custom_workspace_id(request), text, language=_lang(language))
+        answer = custom_answer.get("cevap", "")
+        sources = _custom_answer_sources(custom_answer)
+    elif custom_state.get("status") in {"queued", "running"}:
+        answer = "Le nouveau corpus est encore en cours d’indexation. Veuillez patienter quelques secondes puis réessayer."
+        sources = []
+    else:
+        gen, sources = chat_stream(text, history=list(hist), language=_lang(language), session_id=sid)
+        answer = "".join(gen)
     _remember(hist, text, answer)
     ctx = {"request": request, "message": text, "answer": render_answer(answer),
            "sources": sources, "refused": not sources}
     resp = TEMPLATES.TemplateResponse(request, "partials/chat_exchange.html", ctx)
-    resp.set_cookie("sid", sid, httponly=True, samesite="lax")
-    return resp
+    return _set_sid_cookie(resp, sid, request)
 
 
 @app.post("/chat/stream")
-def chat_stream_endpoint(request: Request, message: str = Form(...), language: str = Form("tr")) -> StreamingResponse:
+def chat_stream_endpoint(request: Request, message: str = Form(...), language: str = Form("fr")) -> StreamingResponse:
     """Streams answer tokens, then a STREAM_SEP-prefixed JSON tail with the
     server-rendered answer HTML + source cards. Multi-turn via the sid cookie."""
     sid = _sid(request)
     text = message.strip()
     hist = HISTORY.setdefault(sid, [])
-    gen, sources = chat_stream(text, history=list(hist), language=_lang(language), session_id=sid)
+    custom_state = _custom_corpus_state_for_request(request)
+    if custom_state.get("status") == "complete":
+        from src.custom_corpus import answer_custom_question
+
+        custom_answer = answer_custom_question(_custom_workspace_id(request), text, language=_lang(language))
+        answer_text = custom_answer.get("cevap", "")
+        sources = _custom_answer_sources(custom_answer)
+        gen = iter([answer_text])
+    elif custom_state.get("status") in {"queued", "running"}:
+        answer_text = "Le nouveau corpus est encore en cours d’indexation. Veuillez patienter quelques secondes puis réessayer."
+        sources = []
+        gen = iter([answer_text])
+    else:
+        gen, sources = chat_stream(text, history=list(hist), language=_lang(language), session_id=sid)
 
     def produce():
         parts: list[str] = []
@@ -149,8 +203,268 @@ def chat_stream_endpoint(request: Request, message: str = Form(...), language: s
         yield STREAM_SEP + json.dumps(payload)
 
     resp = StreamingResponse(produce(), media_type="text/plain; charset=utf-8")
-    resp.set_cookie("sid", sid, httponly=True, samesite="lax")
-    return resp
+    return _set_sid_cookie(resp, sid, request)
+
+
+# --- Özel Korpus ------------------------------------------------------------
+@app.get("/ozel-korpus", response_class=HTMLResponse)
+def ozel_korpus(request: Request) -> HTMLResponse:
+    sid = _sid(request)
+    ctx = base_ctx(request, "ozel-korpus")
+    try:
+        from src.custom_corpus import summarize_custom_corpus
+
+        ctx["summary"] = summarize_custom_corpus(_custom_workspace_id(request))
+    except Exception:
+        ctx["summary"] = None
+    resp = TEMPLATES.TemplateResponse(request, "ozel_korpus.html", ctx)
+    return _set_sid_cookie(resp, sid, request)
+
+
+@app.post("/ozel-korpus/upload", response_class=HTMLResponse)
+def ozel_korpus_upload(
+    request: Request,
+    topic_hint: str = Form(""),
+    files: list[UploadFile] = File(...),
+) -> HTMLResponse:
+    from src.custom_corpus import start_custom_index_job
+
+    sid = _sid(request)
+    SIM_SESSIONS.pop(sid, None)
+    HISTORY.pop(sid, None)
+    selected = [(f.filename or "upload", f.file) for f in files if f.filename]
+    try:
+        job = start_custom_index_job(
+            _custom_workspace_id(request),
+            selected,
+            topic_hint=topic_hint,
+        )
+        resp = TEMPLATES.TemplateResponse(
+            request,
+            "partials/custom_index_status.html",
+            {"request": request, "job": job},
+        )
+    except Exception as exc:  # noqa: BLE001 - user-facing upload failure
+        resp = TEMPLATES.TemplateResponse(
+            request,
+            "partials/gen_error.html",
+            {"request": request, "error": f"{type(exc).__name__}: {exc}"},
+        )
+    return _set_sid_cookie(resp, sid, request)
+
+
+@app.get("/ozel-korpus/index-status", response_class=HTMLResponse)
+def ozel_korpus_index_status(request: Request) -> HTMLResponse:
+    from src.custom_corpus import get_custom_index_status
+
+    status = get_custom_index_status(_custom_workspace_id(request))
+    if status.get("status") == "complete" and status.get("summary"):
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/custom_corpus_summary.html",
+            {"request": request, "summary": status["summary"]},
+        )
+    if status.get("status") == "error":
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/gen_error.html",
+            {"request": request, "error": status.get("error") or status.get("message")},
+        )
+    return TEMPLATES.TemplateResponse(
+        request,
+        "partials/custom_index_status.html",
+        {"request": request, "job": status},
+    )
+
+
+@app.post("/ozel-korpus/generate", response_class=HTMLResponse)
+def ozel_korpus_generate(
+    request: Request,
+    material_type: str = Form("study_guide"),
+    language: str = Form("fr"),
+    audience: str = Form("apprenants"),
+) -> HTMLResponse:
+    from src.custom_corpus import (
+        generate_custom_material,
+        get_custom_material_prefetch_status,
+        pop_ready_prefetched_material,
+        start_custom_material_prefetch,
+    )
+
+    try:
+        selected_type = material_type if material_type in {
+            "study_guide", "process_map", "error_cards", "glossary", "simulation",
+        } else "study_guide"
+        selected_language = _lang(language)
+        selected_audience = audience.strip() or "apprenants"
+        material = pop_ready_prefetched_material(
+            _custom_workspace_id(request),
+            material_type=selected_type,
+            language=selected_language,
+            audience=selected_audience,
+            wait_s=CUSTOM_MATERIAL_PREFETCH_WAIT_S if selected_type == "simulation" else 0.0,
+        )
+        served_prefetch = material is not None
+        if material is None:
+            if selected_type == "simulation":
+                prefetch = start_custom_material_prefetch(
+                    _custom_workspace_id(request),
+                    material_type=selected_type,
+                    language=selected_language,
+                    audience=selected_audience,
+                )
+                if prefetch.get("status") in {"queued", "running"}:
+                    return TEMPLATES.TemplateResponse(
+                        request,
+                        "partials/custom_material_pending.html",
+                        {
+                            "request": request,
+                            "material_type": selected_type,
+                            "language": selected_language,
+                            "audience": selected_audience,
+                            "status": get_custom_material_prefetch_status(
+                                _custom_workspace_id(request),
+                                material_type=selected_type,
+                                language=selected_language,
+                                audience=selected_audience,
+                            ),
+                        },
+                    )
+            material = generate_custom_material(
+                _custom_workspace_id(request),
+                material_type=selected_type,
+                language=selected_language,
+                audience=selected_audience,
+            )
+        elif selected_type == "simulation":
+            start_custom_material_prefetch(
+                _custom_workspace_id(request),
+                material_type=selected_type,
+                language=selected_language,
+                audience=selected_audience,
+            )
+        material["_served_from_prefetch"] = served_prefetch
+        if "hata" in material:
+            return TEMPLATES.TemplateResponse(
+                request,
+                "partials/gen_error.html",
+                {"request": request, "error": material.get("hata", "Bilinmeyen hata")},
+            )
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/custom_material.html",
+            {"request": request, "d": material},
+        )
+    except Exception as exc:  # noqa: BLE001 - user-facing generation failure
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/gen_error.html",
+            {"request": request, "error": f"{type(exc).__name__}: {exc}"},
+        )
+
+
+@app.get("/ozel-korpus/material-status", response_class=HTMLResponse)
+def ozel_korpus_material_status(
+    request: Request,
+    material_type: str = "simulation",
+    language: str = "fr",
+    audience: str = "apprenants",
+) -> HTMLResponse:
+    from src.custom_corpus import (
+        get_custom_material_prefetch_status,
+        pop_ready_prefetched_material,
+        start_custom_material_prefetch,
+    )
+
+    selected_type = material_type if material_type in {
+        "study_guide", "process_map", "error_cards", "glossary", "simulation",
+    } else "simulation"
+    selected_language = _lang(language)
+    selected_audience = audience.strip() or "apprenants"
+    material = pop_ready_prefetched_material(
+        _custom_workspace_id(request),
+        material_type=selected_type,
+        language=selected_language,
+        audience=selected_audience,
+        wait_s=0.1,
+    )
+    if material is not None:
+        if "hata" in material:
+            return TEMPLATES.TemplateResponse(
+                request,
+                "partials/gen_error.html",
+                {"request": request, "error": material.get("hata", "Bilinmeyen hata")},
+            )
+        material["_served_from_prefetch"] = True
+        if selected_type == "simulation":
+            start_custom_material_prefetch(
+                _custom_workspace_id(request),
+                material_type=selected_type,
+                language=selected_language,
+                audience=selected_audience,
+            )
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/custom_material.html",
+            {"request": request, "d": material},
+        )
+
+    status = get_custom_material_prefetch_status(
+        _custom_workspace_id(request),
+        material_type=selected_type,
+        language=selected_language,
+        audience=selected_audience,
+    )
+    if status.get("status") == "error":
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/gen_error.html",
+            {"request": request, "error": status.get("error") or status.get("message")},
+        )
+    return TEMPLATES.TemplateResponse(
+        request,
+        "partials/custom_material_pending.html",
+        {
+            "request": request,
+            "material_type": selected_type,
+            "language": selected_language,
+            "audience": selected_audience,
+            "status": status,
+        },
+    )
+
+
+@app.post("/ozel-korpus/ask", response_class=HTMLResponse)
+def ozel_korpus_ask(
+    request: Request,
+    question: str = Form(...),
+    language: str = Form("fr"),
+) -> HTMLResponse:
+    from src.custom_corpus import answer_custom_question
+
+    try:
+        answer = answer_custom_question(
+            _custom_workspace_id(request),
+            question,
+            language=_lang(language),
+        )
+        if "hata" in answer:
+            return TEMPLATES.TemplateResponse(
+                request,
+                "partials/gen_error.html",
+                {"request": request, "error": answer.get("hata", "Bilinmeyen hata")},
+            )
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/custom_answer.html",
+            {"request": request, "d": answer},
+        )
+    except Exception as exc:  # noqa: BLE001 - user-facing custom Q&A failure
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/gen_error.html",
+            {"request": request, "error": f"{type(exc).__name__}: {exc}"},
+        )
 
 
 def _generate(request: Request, partial: str, fn, **kwargs) -> HTMLResponse:
@@ -164,26 +478,482 @@ def _generate(request: Request, partial: str, fn, **kwargs) -> HTMLResponse:
         )
 
 
+def _custom_workspace_id(request: Request) -> str:
+    return f"web_{_sid(request)}"
+
+
+def _custom_corpus_state_for_request(request: Request) -> dict:
+    try:
+        from src.custom_corpus import get_custom_index_status
+
+        return get_custom_index_status(_custom_workspace_id(request))
+    except Exception:
+        return {"status": "idle", "summary": None, "error": None}
+
+
+def _custom_answer_sources(answer: dict) -> list[dict]:
+    files = answer.get("ilgili_dosyalar") or ["corpus personnalisé"]
+    refs = answer.get("kaynak_referanslari") or []
+    sources = []
+    for idx, filename in enumerate(files):
+        sources.append(
+            {
+                "filename": filename,
+                "score": None,
+                "snippet": ", ".join(refs) if idx == 0 and refs else "",
+            }
+        )
+    return sources
+
+
+def _strip_private_generation_fields(data: dict) -> dict:
+    clean = dict(data)
+    clean.pop("_confidence_source_chunks", None)
+    clean.pop("_confidence_content_type", None)
+    return clean
+
+
+def _generate_fast_simulation(language: str) -> dict:
+    from src.generators import generate_simulation_scenario
+
+    return _strip_private_generation_fields(
+        generate_simulation_scenario(
+            language=_lang(language),
+            defer_confidence=True,
+            top_k=5,
+        )
+    )
+
+
+@lru_cache(maxsize=1)
+def _load_sim_seed_pool() -> dict:
+    if not SIM_POOL_PATH.exists():
+        return {"tr": [], "fr": []}
+    try:
+        data = json.loads(SIM_POOL_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"tr": [], "fr": []}
+    return {
+        "tr": list(data.get("tr") or []),
+        "fr": list(data.get("fr") or []),
+    }
+
+
+def _get_seed_simulation(language: str, exclude_signatures: set[str] | None = None) -> dict | None:
+    lang = _lang(language)
+    pool = _load_sim_seed_pool().get(lang) or []
+    if not pool:
+        return None
+    exclude_signatures = exclude_signatures or set()
+    start = _SIM_POOL_CURSOR.get(lang, 0) % len(pool)
+    for offset in range(len(pool)):
+        idx = (start + offset) % len(pool)
+        candidate = deepcopy(pool[idx])
+        candidate.setdefault("_confidence_status", "pool_pending")
+        candidate.setdefault("validation_status", "generated_pending_expert")
+        if _scenario_signature(candidate) in exclude_signatures:
+            continue
+        _SIM_POOL_CURSOR[lang] = (idx + 1) % len(pool)
+        return candidate
+    return None
+
+
+def _seed_pool_has_candidate(language: str, exclude_signatures: set[str] | None = None) -> bool:
+    lang = _lang(language)
+    exclude_signatures = exclude_signatures or set()
+    for scenario in _load_sim_seed_pool().get(lang) or []:
+        if _scenario_signature(scenario) not in exclude_signatures:
+            return True
+    return False
+
+
+def _prune_sim_cache(language: str, now: float | None = None) -> None:
+    now = now or time.time()
+    bucket = _SIM_CACHE.setdefault(language, deque())
+    while bucket and (now - bucket[0][0]) > SIM_PREFETCH_TTL_S:
+        bucket.popleft()
+    while len(bucket) > SIM_CACHE_MAX:
+        bucket.popleft()
+
+
+def _sim_prefetch_done(language: str, future: Future) -> None:
+    try:
+        result = future.result()
+    except Exception:
+        with _SIM_LOCK:
+            if _SIM_FUTURES.get(language) is future:
+                _SIM_FUTURES[language] = None
+        return
+    with _SIM_LOCK:
+        if _SIM_FUTURES.get(language) is future:
+            _SIM_FUTURES[language] = None
+        if isinstance(result, dict) and "hata" not in result:
+            bucket = _SIM_CACHE.setdefault(language, deque())
+            bucket.append((time.time(), result))
+            _prune_sim_cache(language)
+
+
+def _ensure_sim_prefetch(language: str) -> None:
+    lang = _lang(language)
+    with _SIM_LOCK:
+        _prune_sim_cache(lang)
+        if len(_SIM_CACHE.setdefault(lang, deque())) >= SIM_CACHE_MAX:
+            return
+        future = _SIM_FUTURES.get(lang)
+        if future is not None and not future.done():
+            return
+        future = _SIM_EXECUTOR.submit(_generate_fast_simulation, lang)
+        _SIM_FUTURES[lang] = future
+        future.add_done_callback(lambda fut, l=lang: _sim_prefetch_done(l, fut))
+
+
+def _maybe_ensure_sim_prefetch(language: str, exclude_signatures: set[str] | None = None) -> None:
+    if _seed_pool_has_candidate(language, exclude_signatures):
+        return
+    _ensure_sim_prefetch(language)
+
+
+def _get_or_generate_simulation(
+    language: str,
+    exclude_signatures: set[str] | None = None,
+) -> dict:
+    lang = _lang(language)
+    cached_result: dict | None = None
+    with _SIM_LOCK:
+        _prune_sim_cache(lang)
+        bucket = _SIM_CACHE.setdefault(lang, deque())
+        while bucket:
+            _, candidate = bucket.popleft()
+            if exclude_signatures and _scenario_signature(candidate) in exclude_signatures:
+                continue
+            cached_result = candidate
+            break
+        if cached_result is not None:
+            future = None
+        else:
+            seed = _get_seed_simulation(lang, exclude_signatures)
+            if seed is not None:
+                cached_result = seed
+                future = None
+            else:
+                future = _SIM_FUTURES.get(lang)
+                if future is None or future.done():
+                    future = _SIM_EXECUTOR.submit(_generate_fast_simulation, lang)
+                    _SIM_FUTURES[lang] = future
+                    future.add_done_callback(lambda fut, l=lang: _sim_prefetch_done(l, fut))
+
+    if cached_result is not None:
+        _maybe_ensure_sim_prefetch(lang, exclude_signatures)
+        return cached_result
+
+    assert future is not None
+    try:
+        result = future.result(timeout=SIM_POST_WAIT_S)
+    except Exception as exc:
+        return {"hata": str(exc), "ham_cikti": ""}
+
+    with _SIM_LOCK:
+        if _SIM_FUTURES.get(lang) is future:
+            _SIM_FUTURES[lang] = None
+        bucket = _SIM_CACHE.setdefault(lang, deque())
+        for idx, (_, cached) in enumerate(list(bucket)):
+            if cached is result:
+                del bucket[idx]
+                break
+    _maybe_ensure_sim_prefetch(lang, exclude_signatures)
+    return result
+
+
+def _custom_corpus_summary_for_request(request: Request) -> dict | None:
+    state = _custom_corpus_state_for_request(request)
+    if state.get("status") == "complete":
+        return state.get("summary")
+    return None
+
+
+def _custom_corpus_pending_response(request: Request) -> HTMLResponse:
+    return TEMPLATES.TemplateResponse(
+        request,
+        "partials/gen_error.html",
+        {
+            "request": request,
+            "error": "Le nouveau corpus est encore en cours d’indexation. Veuillez patienter quelques secondes puis réessayer.",
+        },
+    )
+
+
+def _custom_material_or_none(
+    request: Request,
+    *,
+    material_type: str,
+    language: str,
+    audience: str = "apprenants",
+) -> HTMLResponse | None:
+    state = _custom_corpus_state_for_request(request)
+    if state.get("status") in {"queued", "running"}:
+        return _custom_corpus_pending_response(request)
+    if state.get("status") != "complete":
+        return None
+
+    from src.custom_corpus import generate_custom_material
+
+    material = generate_custom_material(
+        _custom_workspace_id(request),
+        material_type=material_type if material_type in {
+            "study_guide", "process_map", "error_cards", "glossary", "simulation",
+        } else "study_guide",
+        language=_lang(language),
+        audience=audience,
+    )
+    if "hata" in material:
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/gen_error.html",
+            {"request": request, "error": material.get("hata", "Bilinmeyen hata")},
+        )
+    return TEMPLATES.TemplateResponse(
+        request,
+        "partials/custom_material.html",
+        {"request": request, "d": material},
+    )
+
+
+def _custom_simulation_question(
+    workspace_id: str,
+    *,
+    language: str,
+    audience: str = "apprenants",
+) -> dict:
+    from src.custom_corpus import generate_custom_material, pop_ready_prefetched_material
+
+    material = pop_ready_prefetched_material(
+        workspace_id,
+        material_type="simulation",
+        language=_lang(language),
+        audience=audience,
+        wait_s=CUSTOM_MATERIAL_PREFETCH_WAIT_S,
+    )
+    if material is None:
+        material = generate_custom_material(
+            workspace_id,
+            material_type="simulation",
+            language=_lang(language),
+            audience=audience,
+        )
+    return _custom_sim_to_session_question(material)
+
+
+def _custom_sim_to_session_question(material: dict) -> dict:
+    options = []
+    for option in material.get("secenekler") or []:
+        if not isinstance(option, dict):
+            continue
+        options.append(
+            {
+                "id": str(option.get("id", "")).strip() or chr(97 + len(options)),
+                "metin": option.get("metin", ""),
+                "dogru_mu": bool(option.get("dogru_mu")),
+                "geri_bildirim": option.get("geri_bildirim", ""),
+                "sonuc": option.get("tuzak_aciklamasi") or option.get("geri_bildirim", ""),
+            }
+        )
+    return {
+        "senaryo_basligi": material.get("senaryo_basligi") or material.get("konu") or "Simulation",
+        "durum_aciklamasi": material.get("durum") or "",
+        "soru": material.get("soru") or "",
+        "secenekler": options,
+        "ogrenme_hedefi": material.get("ogrenme_hedefi") or "",
+        "kaynak_chunk_indeksleri": list(material.get("kaynak_referanslari") or []),
+        "_confidence_status": "custom_corpus",
+        "validation_status": material.get("topic_status", "generated_pending_expert"),
+    }
+
+
+def _scenario_signature(scenario: dict) -> str:
+    title = str(scenario.get("senaryo_basligi") or "").lower()
+    objective = str(scenario.get("ogrenme_hedefi") or "").lower()
+    sources = "|".join(str(s) for s in scenario.get("kaynak_chunk_indeksleri") or [])
+    text = re.sub(r"[^a-z0-9çğıöşüâêîôûéèàùœ -]+", " ", f"{title} {objective}")
+    words = [w for w in text.split() if len(w) > 3]
+    return " ".join(words[:8]) + "|" + sources
+
+
+def _new_sim_session(
+    language: str,
+    first: dict,
+    *,
+    source: str = "official",
+    custom_workspace_id: str | None = None,
+) -> dict:
+    return {
+        "id": uuid.uuid4().hex[:12],
+        "language": _lang(language),
+        "source": source,
+        "custom_workspace_id": custom_workspace_id,
+        "target_count": SIM_SESSION_SIZE,
+        "current_index": 0,
+        "questions": [first],
+        "answers": [],
+        "started_at": time.time(),
+        "completed_at": None,
+    }
+
+
+def _current_sim_question(session: dict) -> dict | None:
+    idx = int(session.get("current_index", 0))
+    questions = session.get("questions") or []
+    if 0 <= idx < len(questions):
+        return questions[idx]
+    return None
+
+
+def _sim_score(session: dict) -> int:
+    return sum(1 for a in session.get("answers", []) if a.get("correct"))
+
+
+def _sim_answer_count(session: dict) -> int:
+    return len(session.get("answers", []))
+
+
+def _is_sim_complete(session: dict) -> bool:
+    return _sim_answer_count(session) >= int(session.get("target_count", SIM_SESSION_SIZE))
+
+
+def _refill_sim_session(session: dict) -> None:
+    """Best-effort: make sure the current/next question slot exists."""
+    if _is_sim_complete(session):
+        return
+    target_ready = min(
+        int(session.get("target_count", SIM_SESSION_SIZE)),
+        int(session.get("current_index", 0)) + 2,
+    )
+    signatures = {_scenario_signature(q) for q in session.get("questions", [])}
+    while len(session.get("questions", [])) < target_ready:
+        is_custom = session.get("source") == "custom_corpus" and session.get("custom_workspace_id")
+        if is_custom:
+            candidate = _custom_simulation_question(
+                str(session["custom_workspace_id"]),
+                language=session.get("language", "fr"),
+            )
+        else:
+            candidate = _get_or_generate_simulation(
+                session.get("language", "fr"),
+                exclude_signatures=signatures,
+            )
+        if "hata" in candidate:
+            break
+        sig = _scenario_signature(candidate)
+        if not is_custom and sig in signatures and len(signatures) >= 1:
+            _maybe_ensure_sim_prefetch(session.get("language", "fr"), signatures)
+            break
+        session["questions"].append(candidate)
+        signatures.add(sig)
+
+
+def _render_sim_session(request: Request, session: dict, *, answered: dict | None = None) -> HTMLResponse:
+    if _is_sim_complete(session):
+        session["completed_at"] = session.get("completed_at") or time.time()
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/simulation_summary.html",
+            {
+                "request": request,
+                "session": session,
+                "score": _sim_score(session),
+                "weak_topics": _sim_weak_topics(session),
+            },
+        )
+
+    question = _current_sim_question(session)
+    if question is None:
+        _refill_sim_session(session)
+        question = _current_sim_question(session)
+    if question is None:
+        return TEMPLATES.TemplateResponse(
+            request,
+            "partials/gen_error.html",
+            {"request": request, "error": "Simülasyon sorusu hazırlanamadı."},
+        )
+
+    if (
+        session.get("source") != "custom_corpus"
+        and len(session.get("questions", [])) < int(session.get("target_count", SIM_SESSION_SIZE))
+    ):
+        signatures = {_scenario_signature(q) for q in session.get("questions", [])}
+        _maybe_ensure_sim_prefetch(session.get("language", "fr"), signatures)
+    return TEMPLATES.TemplateResponse(
+        request,
+        "partials/simulation_session.html",
+        {
+            "request": request,
+            "session": session,
+            "d": question,
+            "answered": answered,
+            "score": _sim_score(session),
+            "answered_count": _sim_answer_count(session),
+        },
+    )
+
+
+def _find_option(question: dict, option_id: str) -> dict | None:
+    wanted = str(option_id).strip().lower()
+    for option in question.get("secenekler") or []:
+        if str(option.get("id")).strip().lower() == wanted:
+            return option
+    return None
+
+
+def _correct_option(question: dict) -> dict | None:
+    for option in question.get("secenekler") or []:
+        if option.get("dogru_mu"):
+            return option
+    return None
+
+
+def _sim_weak_topics(session: dict) -> list[str]:
+    topics: list[str] = []
+    for answer in session.get("answers", []):
+        if answer.get("correct"):
+            continue
+        objective = str(answer.get("learning_objective") or "").strip()
+        title = str(answer.get("title") or "").strip()
+        topic = objective or title
+        if topic and topic not in topics:
+            topics.append(topic)
+    return topics[:5]
+
+
 # --- Süreç Haritası & Hata Kartları ---------------------------------------
 @app.get("/surec", response_class=HTMLResponse)
 def surec(request: Request) -> HTMLResponse:
-    return TEMPLATES.TemplateResponse(request, "surec.html", base_ctx(request, "surec"))
+    ctx = base_ctx(request, "surec")
+    ctx["custom_summary"] = _custom_corpus_summary_for_request(request)
+    return TEMPLATES.TemplateResponse(request, "surec.html", ctx)
 
 
 @app.post("/surec/process-map", response_class=HTMLResponse)
-def surec_process_map(request: Request, language: str = Form("tr")) -> HTMLResponse:
+def surec_process_map(request: Request, language: str = Form("fr")) -> HTMLResponse:
+    custom = _custom_material_or_none(request, material_type="process_map", language=language)
+    if custom is not None:
+        return custom
     from src.generators import generate_process_map
     return _generate(request, "partials/process_map.html", generate_process_map, language=_lang(language))
 
 
 @app.post("/surec/error-cards", response_class=HTMLResponse)
-def surec_error_cards(request: Request, language: str = Form("tr")) -> HTMLResponse:
+def surec_error_cards(request: Request, language: str = Form("fr")) -> HTMLResponse:
+    custom = _custom_material_or_none(request, material_type="error_cards", language=language)
+    if custom is not None:
+        return custom
     from src.generators import generate_error_cards
     return _generate(request, "partials/error_cards.html", generate_error_cards, language=_lang(language))
 
 
 @app.post("/surec/glossary", response_class=HTMLResponse)
-def surec_glossary(request: Request, language: str = Form("tr")) -> HTMLResponse:
+def surec_glossary(request: Request, language: str = Form("fr")) -> HTMLResponse:
+    custom = _custom_material_or_none(request, material_type="glossary", language=language)
+    if custom is not None:
+        return custom
     from src.generators import generate_glossary
     return _generate(request, "partials/glossary.html", generate_glossary, language=_lang(language))
 
@@ -191,13 +961,123 @@ def surec_glossary(request: Request, language: str = Form("tr")) -> HTMLResponse
 # --- İnteraktif Simülasyon -------------------------------------------------
 @app.get("/simulasyon", response_class=HTMLResponse)
 def simulasyon(request: Request) -> HTMLResponse:
-    return TEMPLATES.TemplateResponse(request, "simulasyon.html", base_ctx(request, "simulasyon"))
+    sid = _sid(request)
+    ctx = base_ctx(request, "simulasyon")
+    ctx["session"] = SIM_SESSIONS.get(sid)
+    ctx["custom_summary"] = _custom_corpus_summary_for_request(request)
+    resp = TEMPLATES.TemplateResponse(request, "simulasyon.html", ctx)
+    return _set_sid_cookie(resp, sid, request)
 
 
 @app.post("/simulasyon", response_class=HTMLResponse)
-def simulasyon_generate(request: Request, language: str = Form("tr")) -> HTMLResponse:
-    from src.generators import generate_simulation_scenario
-    return _generate(request, "partials/simulation.html", generate_simulation_scenario, language=_lang(language))
+def simulasyon_generate(request: Request, language: str = Form("fr")) -> HTMLResponse:
+    return simulasyon_start(request, language)
+
+
+@app.post("/simulasyon/start", response_class=HTMLResponse)
+def simulasyon_start(request: Request, language: str = Form("fr")) -> HTMLResponse:
+    sid = _sid(request)
+    lang = _lang(language)
+    custom_summary = _custom_corpus_summary_for_request(request)
+    custom_workspace_id = _custom_workspace_id(request) if custom_summary else None
+    if custom_workspace_id:
+        data = _custom_simulation_question(custom_workspace_id, language=lang)
+    else:
+        data = _get_or_generate_simulation(lang)
+    if "hata" in data:
+        return TEMPLATES.TemplateResponse(
+            request, "partials/gen_error.html",
+            {"request": request, "error": data.get("hata", "Bilinmeyen hata")},
+        )
+    session = _new_sim_session(
+        lang,
+        data,
+        source="custom_corpus" if custom_workspace_id else "official",
+        custom_workspace_id=custom_workspace_id,
+    )
+    SIM_SESSIONS[sid] = session
+    resp = _render_sim_session(request, session)
+    return _set_sid_cookie(resp, sid, request)
+
+
+@app.post("/simulasyon/answer", response_class=HTMLResponse)
+def simulasyon_answer(
+    request: Request,
+    option_id: str = Form(...),
+) -> HTMLResponse:
+    sid = _sid(request)
+    session = SIM_SESSIONS.get(sid)
+    if not session:
+        return simulasyon_start(request, "fr")
+
+    question = _current_sim_question(session)
+    if question is None:
+        return _render_sim_session(request, session)
+
+    selected = _find_option(question, option_id)
+    correct = _correct_option(question)
+    if selected is None:
+        return _render_sim_session(request, session)
+
+    answered = {
+        "selected_id": option_id,
+        "correct": bool(selected.get("dogru_mu")),
+        "selected": selected,
+        "correct_option": correct,
+    }
+    if len(session.get("answers", [])) == int(session.get("current_index", 0)):
+        session.setdefault("answers", []).append(
+            {
+                "question_index": int(session.get("current_index", 0)),
+                "title": question.get("senaryo_basligi"),
+                "selected_id": option_id,
+                "selected_text": selected.get("metin"),
+                "correct": answered["correct"],
+                "correct_id": correct.get("id") if correct else None,
+                "correct_text": correct.get("metin") if correct else None,
+                "feedback": selected.get("geri_bildirim"),
+                "result": selected.get("sonuc"),
+                "learning_objective": question.get("ogrenme_hedefi"),
+                "sources": list(question.get("kaynak_chunk_indeksleri") or []),
+            }
+        )
+
+    if not _is_sim_complete(session):
+        signatures = {_scenario_signature(q) for q in session.get("questions", [])}
+        _maybe_ensure_sim_prefetch(session.get("language", "fr"), signatures)
+    return _render_sim_session(request, session, answered=answered)
+
+
+@app.post("/simulasyon/current", response_class=HTMLResponse)
+def simulasyon_current(request: Request) -> HTMLResponse:
+    sid = _sid(request)
+    session = SIM_SESSIONS.get(sid)
+    if not session:
+        return simulasyon_start(request, "fr")
+    return _render_sim_session(request, session)
+
+
+@app.post("/simulasyon/next", response_class=HTMLResponse)
+def simulasyon_next(request: Request) -> HTMLResponse:
+    sid = _sid(request)
+    session = SIM_SESSIONS.get(sid)
+    if not session:
+        return simulasyon_start(request, "fr")
+
+    if not _is_sim_complete(session):
+        session["current_index"] = min(
+            int(session.get("current_index", 0)) + 1,
+            int(session.get("target_count", SIM_SESSION_SIZE)) - 1,
+        )
+        _refill_sim_session(session)
+    return _render_sim_session(request, session)
+
+
+@app.post("/simulasyon/reset", response_class=HTMLResponse)
+def simulasyon_reset(request: Request, language: str = Form("fr")) -> HTMLResponse:
+    sid = _sid(request)
+    SIM_SESSIONS.pop(sid, None)
+    return simulasyon_start(request, language)
 
 
 # --- Uzman Onay Paneli (light governance review) --------------------------
@@ -207,7 +1087,7 @@ def onay(request: Request) -> HTMLResponse:
 
 
 @app.post("/onay/review", response_class=HTMLResponse)
-def onay_review(request: Request, language: str = Form("tr")) -> HTMLResponse:
+def onay_review(request: Request, language: str = Form("fr")) -> HTMLResponse:
     from src.generators import generate_error_cards
     return _generate(request, "partials/approval_queue.html", generate_error_cards, language=_lang(language))
 

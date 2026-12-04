@@ -1,0 +1,22 @@
+<div
+  hx-get="/ozel-korpus/material-status?material_type={{ material_type }}&language={{ language }}&audience={{ audience|urlencode }}"
+  hx-trigger="every 1s"
+  hx-swap="outerHTML"
+  class="rounded-xl border border-sky-200 bg-sky-50 p-5 shadow-card"
+>
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h2 class="text-base font-semibold text-sky-950">Simulation en préparation</h2>
+      <p class="mt-1 text-sm text-sky-800">
+        La génération lancée en arrière-plan apparaîtra ici dès qu’elle sera prête.
+      </p>
+      <p class="mt-1 text-xs text-sky-700">Statut : {{ status.status }}</p>
+    </div>
+    <span class="rounded-full bg-white px-3 py-1 text-xs font-semibold text-sky-700 ring-1 ring-sky-200">
+      Préparation
+    </span>
+  </div>
+  <div class="mt-4 h-1.5 overflow-hidden rounded-full bg-sky-100">
+    <div class="h-full w-2/3 animate-pulse rounded-full bg-sky-500"></div>
+  </div>
+</div>

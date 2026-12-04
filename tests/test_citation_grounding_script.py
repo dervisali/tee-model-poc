@@ -58,6 +58,36 @@ def test_summarize_counts_citation_passes_and_errors():
     assert out["grounding_allowed"] == 2
 
 
+def test_m4_rows_use_strict_citation_accuracy(monkeypatch):
+    from scripts import measure_citation_grounding as mod
+
+    def fake_chat(*args, **kwargs):
+        return {
+            "citation_report": {
+                "passed": True,
+                "grounding_passed": True,
+                "citation_accuracy_passed": False,
+                "cited_count": 2,
+                "retrieved_count": 1,
+                "invalid_parent_ids": ["bogus"],
+                "cited_parent_ids": ["known", "bogus"],
+            },
+            "error": None,
+            "safety": {"grounding_allowed": True},
+            "answer": "answer",
+        }
+
+    monkeypatch.setattr("src.chatbot.chat", fake_chat)
+
+    rows = mod._run_chat_rows(
+        [{"id": "q1", "question": "Q?", "language": "tr"}],
+        language_override=None,
+    )
+
+    assert rows[0]["citation_passed"] is False
+    assert rows[0]["grounding_passed"] is True
+
+
 def test_certification_inputs_require_full_validated_nonbaseline_run(monkeypatch, tmp_path):
     chroma_dir = tmp_path / "chroma_db_enriched"
     calls = {}

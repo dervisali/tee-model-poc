@@ -1,0 +1,550 @@
+"""FastAPI frontend regression tests."""
+
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+import web.main as web_main
+from web.main import app
+
+
+def _reset_sim_cache():
+    with web_main._SIM_LOCK:
+        for bucket in web_main._SIM_CACHE.values():
+            bucket.clear()
+        for lang in list(web_main._SIM_FUTURES):
+            web_main._SIM_FUTURES[lang] = None
+        for lang in list(web_main._SIM_POOL_CURSOR):
+            web_main._SIM_POOL_CURSOR[lang] = 0
+    web_main.SIM_SESSIONS.clear()
+
+
+def _scenario(n: int, *, title: str | None = None) -> dict:
+    return {
+        "senaryo_basligi": title or f"Scenario {n}",
+        "durum_aciklamasi": f"Durum {n}",
+        "soru": f"Soru {n}?",
+        "secenekler": [
+            {
+                "id": "a",
+                "metin": f"Doğru seçenek {n}",
+                "dogru_mu": True,
+                "geri_bildirim": f"Doğru gerekçe {n}",
+                "sonuc": f"Doğru sonuç {n}",
+            },
+            {
+                "id": "b",
+                "metin": f"Tuzak seçenek {n}",
+                "dogru_mu": False,
+                "geri_bildirim": f"Tuzak açıklaması {n}",
+                "sonuc": f"Yanlış sonuç {n}",
+            },
+        ],
+        "ogrenme_hedefi": f"Zayıf konu {n}",
+        "kaynak_chunk_indeksleri": [f"src_{n}"],
+        "_confidence_status": "pending",
+    }
+
+
+def _wait_for_custom_summary(client: TestClient, timeout_s: float = 3.0):
+    deadline = time.time() + timeout_s
+    response = None
+    while time.time() < deadline:
+        response = client.get("/ozel-korpus/index-status")
+        if response.status_code == 200 and "Sujet détecté :" in response.text:
+            return response
+        time.sleep(0.05)
+    return response
+
+
+def _wait_for_custom_material(client: TestClient, timeout_s: float = 3.0, audience: str = "inspectors"):
+    deadline = time.time() + timeout_s
+    response = None
+    while time.time() < deadline:
+        response = client.get(
+            "/ozel-korpus/material-status",
+            params={"material_type": "simulation", "language": "tr", "audience": audience},
+        )
+        if response.status_code == 200 and "Bonne réponse" in response.text:
+            return response
+        time.sleep(0.05)
+    return response
+
+
+def _upload_custom_text(client: TestClient, topic: str, filename: str, text: bytes):
+    response = client.post(
+        "/ozel-korpus/upload",
+        data={"topic_hint": topic},
+        files=[("files", (filename, text, "text/plain"))],
+    )
+    assert response.status_code == 200
+    summary = _wait_for_custom_summary(client)
+    assert summary is not None and summary.status_code == 200
+    assert topic in summary.text
+    return summary
+
+
+def test_mobile_navigation_links_are_rendered():
+    client = TestClient(app)
+
+    response = client.get("/asistan")
+
+    assert response.status_code == 200
+    assert 'aria-label="Navigation mobile"' in response.text
+    assert "md:hidden" in response.text
+    assert "/ozel-korpus" in response.text
+    assert "/simulasyon" in response.text
+    assert "/onay" in response.text
+    assert "Corpus personnalisé" in response.text
+    assert "Simulation interactive" in response.text
+    assert "Idée : Serhat Başkan" in response.text
+    assert "Développement : Derviş Ali Çelik" in response.text
+
+
+def test_custom_corpus_upload_and_generate_flow(monkeypatch, tmp_path):
+    import src.custom_corpus as custom_corpus
+
+    monkeypatch.setattr(custom_corpus, "CUSTOM_CORPUS_ROOT", tmp_path)
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+
+    client = TestClient(app)
+    page = client.get("/ozel-korpus")
+
+    assert page.status_code == 200
+    assert "Téléverser un dossier documentaire" in page.text
+    assert 'name="language"' in page.text
+    assert '<option value="fr">FR</option>' in page.text
+    assert 'value="apprenants"' in page.text
+
+    upload = client.post(
+        "/ozel-korpus/upload",
+        data={"topic_hint": "airport safety training"},
+        files=[
+            ("files", ("safety.txt", b"Runway inspection prevents foreign object debris incidents.", "text/plain")),
+            ("files", ("incident.txt", b"Incident reports mention runway inspection gaps and debris escalation.", "text/plain")),
+        ],
+    )
+
+    assert upload.status_code == 200
+    assert "Index en préparation" in upload.text
+    assert "Indexation en arrière-plan" in upload.text
+
+    summary = _wait_for_custom_summary(client)
+
+    assert summary is not None
+    assert summary.status_code == 200
+    assert "airport safety training" in summary.text
+    assert "safety.txt" in summary.text
+    assert "Relations entre documents" in summary.text
+
+    generated = client.post(
+        "/ozel-korpus/generate",
+        data={"material_type": "study_guide", "language": "tr", "audience": "inspectors"},
+    )
+
+    assert generated.status_code == 200
+    assert "airport safety training" in generated.text
+    assert "doc1_par0" in generated.text
+
+    simulation = client.post(
+        "/ozel-korpus/generate",
+        data={"material_type": "simulation", "language": "tr", "audience": "inspectors"},
+    )
+
+    assert simulation.status_code == 200
+    if "Simulation en préparation" in simulation.text:
+        simulation = _wait_for_custom_material(client)
+        assert simulation is not None
+        assert simulation.status_code == 200
+    assert "airport safety training karar simülasyonu" in simulation.text
+    assert "Bonne réponse" in simulation.text
+    assert "doc1_par0" in simulation.text
+
+    answer = client.post(
+        "/ozel-korpus/ask",
+        data={"question": "What prevents debris incidents?", "language": "tr"},
+    )
+
+    assert answer.status_code == 200
+    assert "Réponse du corpus" in answer.text
+    assert "Runway inspection" in answer.text or "debris" in answer.text
+    assert "doc1_par0" in answer.text
+
+
+def test_custom_routes_default_to_french(monkeypatch, tmp_path):
+    import src.custom_corpus as custom_corpus
+
+    monkeypatch.setattr(custom_corpus, "CUSTOM_CORPUS_ROOT", tmp_path)
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+
+    client = TestClient(app)
+    client.get("/ozel-korpus")
+    client.post(
+        "/ozel-korpus/upload",
+        data={"topic_hint": "formation DELF B2"},
+        files=[("files", ("grille.txt", b"La copie blanche recoit zero point.", "text/plain"))],
+    )
+    summary = _wait_for_custom_summary(client)
+    assert summary is not None and summary.status_code == 200
+
+    generated = client.post("/ozel-korpus/generate", data={"material_type": "study_guide"})
+    assert generated.status_code == 200
+    assert "formation DELF B2" in generated.text
+    assert "apprenants" in generated.text
+
+    answer = client.post("/ozel-korpus/ask", data={"question": "Que reçoit une copie blanche ?"})
+    assert answer.status_code == 200
+    assert "Réponse du corpus" in answer.text
+    assert "doc1_par0" in answer.text
+
+
+def test_simulation_page_uses_uploaded_custom_corpus(monkeypatch, tmp_path):
+    import src.custom_corpus as custom_corpus
+
+    _reset_sim_cache()
+    monkeypatch.setattr(custom_corpus, "CUSTOM_CORPUS_ROOT", tmp_path)
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+
+    client = TestClient(app)
+    client.get("/ozel-korpus")
+    client.post(
+        "/ozel-korpus/upload",
+        data={"topic_hint": "formation incendie"},
+        files=[
+            (
+                "files",
+                (
+                    "incendie.txt",
+                    b"Le protocole incendie exige de verifier les issues, declencher l'alarme et guider les apprenants.",
+                    "text/plain",
+                ),
+            )
+        ],
+    )
+    summary = _wait_for_custom_summary(client)
+    assert summary is not None and "formation incendie" in summary.text
+
+    page = client.get("/simulasyon")
+    assert page.status_code == 200
+    assert "Cette session utilisera votre corpus personnalisé" in page.text
+    assert "formation incendie" in page.text
+
+    response = client.post("/simulasyon/start", data={"language": "fr"})
+    assert response.status_code == 200
+    assert "formation incendie" in response.text
+    assert "doc1_par0" in response.text
+
+    session = next(iter(web_main.SIM_SESSIONS.values()))
+    assert session["source"] == "custom_corpus"
+    assert session["custom_workspace_id"]
+    _reset_sim_cache()
+
+
+def test_new_upload_replaces_previous_corpus_across_pages(monkeypatch, tmp_path):
+    import src.custom_corpus as custom_corpus
+
+    _reset_sim_cache()
+    monkeypatch.setattr(custom_corpus, "CUSTOM_CORPUS_ROOT", tmp_path)
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+
+    client = TestClient(app)
+    client.get("/ozel-korpus")
+    _upload_custom_text(
+        client,
+        "ancien corpus alpha",
+        "alpha.txt",
+        b"Alpha runway procedure says inspect debris and close the runway.",
+    )
+    first = client.post("/simulasyon/start", data={"language": "fr"})
+    assert first.status_code == 200
+    assert "ancien corpus alpha" in first.text
+
+    _upload_custom_text(
+        client,
+        "nouveau corpus beta",
+        "beta.txt",
+        b"Beta laboratory protocol requires masks, gloves, and sterile disposal before opening samples.",
+    )
+
+    process = client.post("/surec/process-map", data={"language": "fr"})
+    assert process.status_code == 200
+    assert "nouveau corpus beta" in process.text
+    assert "ancien corpus alpha" not in process.text
+    assert "doc1_par0" in process.text
+
+    simulation_page = client.get("/simulasyon")
+    assert "nouveau corpus beta" in simulation_page.text
+    assert "ancien corpus alpha" not in simulation_page.text
+
+    simulation = client.post("/simulasyon/start", data={"language": "fr"})
+    assert simulation.status_code == 200
+    assert "nouveau corpus beta" in simulation.text
+    assert "ancien corpus alpha" not in simulation.text
+    assert "doc1_par0" in simulation.text
+
+    answer = client.post("/chat", data={"message": "Quel équipement est requis ?", "language": "fr"})
+    assert answer.status_code == 200
+    assert "masks" in answer.text.lower() or "gloves" in answer.text.lower()
+    assert "runway" not in answer.text.lower()
+    _reset_sim_cache()
+
+
+def test_custom_simulation_advances_to_second_question(monkeypatch, tmp_path):
+    import src.custom_corpus as custom_corpus
+
+    _reset_sim_cache()
+    monkeypatch.setattr(custom_corpus, "CUSTOM_CORPUS_ROOT", tmp_path)
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+
+    client = TestClient(app)
+    client.get("/ozel-korpus")
+    _upload_custom_text(
+        client,
+        "français langue enseignement",
+        "cours.txt",
+        (
+            b"French class procedure says learners must read the text, identify vocabulary, "
+            b"answer comprehension questions, and justify each response with evidence."
+        ),
+    )
+
+    first = client.post("/simulasyon/start", data={"language": "fr"})
+    assert first.status_code == 200
+    assert "Soru 1/5" in first.text or "Question 1/5" in first.text
+    assert "Simülasyon sorusu hazırlanamadı" not in first.text
+
+    answered = client.post("/simulasyon/answer", data={"option_id": "a"})
+    assert answered.status_code == 200
+    assert "Sonraki Soru" in answered.text
+
+    second = client.post("/simulasyon/next")
+    assert second.status_code == 200
+    assert "Soru 2/5" in second.text or "Question 2/5" in second.text
+    assert "Simülasyon sorusu hazırlanamadı" not in second.text
+    assert "Corpus personnalisé" in second.text
+    assert "doc1_par0" in second.text
+    _reset_sim_cache()
+
+
+def test_custom_corpora_are_isolated_between_browser_sessions(monkeypatch, tmp_path):
+    import src.custom_corpus as custom_corpus
+
+    _reset_sim_cache()
+    monkeypatch.setattr(custom_corpus, "CUSTOM_CORPUS_ROOT", tmp_path)
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+
+    client_a = TestClient(app)
+    client_b = TestClient(app)
+    client_a.get("/ozel-korpus")
+    client_b.get("/ozel-korpus")
+
+    _upload_custom_text(
+        client_a,
+        "corpus session rouge",
+        "rouge.txt",
+        b"Rouge document mentions red badges and red checklist only.",
+    )
+    _upload_custom_text(
+        client_b,
+        "corpus session bleu",
+        "bleu.txt",
+        b"Bleu document mentions blue badges and blue checklist only.",
+    )
+
+    sim_a = client_a.get("/simulasyon")
+    sim_b = client_b.get("/simulasyon")
+
+    assert "corpus session rouge" in sim_a.text
+    assert "corpus session bleu" not in sim_a.text
+    assert "corpus session bleu" in sim_b.text
+    assert "corpus session rouge" not in sim_b.text
+    _reset_sim_cache()
+
+
+def test_simulation_feedback_uses_text_content_not_inner_html():
+    template = Path("web/templates/partials/simulation.html").read_text(encoding="utf-8")
+
+    assert "feedback.textContent = this.dataset.feedback || ''" in template
+    assert "document.createTextNode(this.dataset.sonuc || '')" in template
+    assert "fb.replaceChildren(panel)" in template
+    assert "fb.innerHTML" not in template
+
+
+def test_fast_simulation_generation_uses_deferred_confidence(monkeypatch):
+    calls = []
+
+    def fake_generate_simulation_scenario(**kwargs):
+        calls.append(kwargs)
+        return {"senaryo_basligi": "Hızlı senaryo", "secenekler": []}
+
+    monkeypatch.setattr(
+        "src.generators.generate_simulation_scenario",
+        fake_generate_simulation_scenario,
+    )
+
+    out = web_main._generate_fast_simulation("tr")
+
+    assert out["senaryo_basligi"] == "Hızlı senaryo"
+    assert calls == [{"language": "tr", "defer_confidence": True, "top_k": 5}]
+
+
+def test_simulation_post_serves_cached_scenario(monkeypatch):
+    _reset_sim_cache()
+
+
+def test_simulation_cold_start_uses_seed_pool_before_live_generation(monkeypatch):
+    _reset_sim_cache()
+    generated = []
+
+    def fail_generate(language):
+        generated.append(language)
+        raise AssertionError("seed pool should be used before live generation")
+
+    monkeypatch.setattr(web_main, "_generate_fast_simulation", fail_generate)
+    monkeypatch.setattr(web_main, "_ensure_sim_prefetch", lambda language: None)
+
+    out = web_main._get_or_generate_simulation("tr")
+
+    assert out["pool_id"] == "seed-tr-b2-po-criteria"
+    assert out["_confidence_status"] == "pool_pending"
+    assert out["kaynak_chunk_indeksleri"]
+    assert generated == []
+    _reset_sim_cache()
+    generated = []
+
+    def fail_generate(language):
+        generated.append(language)
+        raise AssertionError("cached scenario should avoid live generation")
+
+    monkeypatch.setattr(web_main, "_generate_fast_simulation", fail_generate)
+    monkeypatch.setattr(web_main, "_ensure_sim_prefetch", lambda language: None)
+    with web_main._SIM_LOCK:
+        web_main._SIM_CACHE["tr"].append(
+            (
+                9999999999.0,
+                {
+                    "senaryo_basligi": "Cached",
+                    "durum_aciklamasi": "Durum",
+                    "soru": "Soru?",
+                    "secenekler": [
+                        {
+                            "id": "a",
+                            "metin": "Doğru",
+                            "dogru_mu": True,
+                            "geri_bildirim": "İyi",
+                            "sonuc": "Tamam",
+                        }
+                    ],
+                    "ogrenme_hedefi": "Hedef",
+                    "kaynak_chunk_indeksleri": ["p1"],
+                },
+            )
+        )
+
+    client = TestClient(app)
+    response = client.post("/simulasyon", data={"language": "tr"})
+
+    assert response.status_code == 200
+    assert "Cached" in response.text
+    assert generated == []
+    _reset_sim_cache()
+
+
+def test_simulation_page_open_does_not_prefetch_when_pool_exists(monkeypatch):
+    _reset_sim_cache()
+    generated = []
+
+    def fail_prefetch(language):
+        generated.append(language)
+        raise AssertionError("opening the page should not start live generation")
+
+    monkeypatch.setattr(web_main, "_ensure_sim_prefetch", fail_prefetch)
+
+    client = TestClient(app)
+    response = client.get("/simulasyon")
+
+    assert response.status_code == 200
+    assert generated == []
+    _reset_sim_cache()
+
+
+def test_simulation_session_tracks_answer_progress_and_summary(monkeypatch):
+    _reset_sim_cache()
+    queue = [_scenario(i) for i in range(1, 6)]
+
+    def next_scenario(language, **_kwargs):
+        assert language == "tr"
+        return queue.pop(0)
+
+    monkeypatch.setattr(web_main, "_get_or_generate_simulation", next_scenario)
+    monkeypatch.setattr(web_main, "_ensure_sim_prefetch", lambda language: None)
+
+    client = TestClient(app)
+    response = client.post("/simulasyon/start", data={"language": "tr"})
+
+    assert response.status_code == 200
+    assert "Soru 1/5" in response.text
+    assert "Üretilmiş · doğrulama bekliyor" in response.text
+    assert "src_1" in response.text
+
+    response = client.post("/simulasyon/answer", data={"option_id": "b"})
+    assert "✗ Yanlış" in response.text
+    assert "Doğru sınavcı muhakemesi" in response.text
+    assert "Tuzak açıklaması 1" in response.text
+
+    for i in range(2, 6):
+        response = client.post("/simulasyon/next")
+        assert f"Soru {i}/5" in response.text
+        response = client.post("/simulasyon/answer", data={"option_id": "a"})
+
+    assert "Pratik oturumu tamamlandı" in response.text
+    assert "Sonuç: 4/5 doğru" in response.text
+    assert "Zayıf konu 1" in response.text
+    assert "src_5" in response.text
+    _reset_sim_cache()
+
+
+def test_simulation_session_uses_distinct_generated_questions(monkeypatch):
+    _reset_sim_cache()
+    queue = [_scenario(i, title=f"Unique Scenario {i}") for i in range(1, 6)]
+
+    monkeypatch.setattr(web_main, "_get_or_generate_simulation", lambda language, **_kwargs: queue.pop(0))
+    monkeypatch.setattr(web_main, "_ensure_sim_prefetch", lambda language: None)
+
+    client = TestClient(app)
+    response = client.post("/simulasyon/start", data={"language": "tr"})
+    titles = ["Unique Scenario 1"]
+
+    for i in range(2, 6):
+        client.post("/simulasyon/answer", data={"option_id": "a"})
+        response = client.post("/simulasyon/next")
+        titles.append(f"Unique Scenario {i}")
+        assert f"Unique Scenario {i}" in response.text
+
+    session = next(iter(web_main.SIM_SESSIONS.values()))
+    actual_titles = [q["senaryo_basligi"] for q in session["questions"]]
+    assert actual_titles == titles
+    assert len(actual_titles) == len(set(actual_titles))
+    _reset_sim_cache()
+
+
+def test_simulation_option_matching_is_case_insensitive():
+    question = _scenario(1)
+    question["secenekler"][0]["id"] = "A1"
+
+    assert web_main._find_option(question, "a1")["metin"] == "Doğru seçenek 1"
+
+
+def test_simulation_seed_pool_sources_exist_in_corpus():
+    import json
+
+    parents = json.loads(Path("chroma_db/parents.json").read_text(encoding="utf-8"))
+    pool = web_main._load_sim_seed_pool()["tr"]
+
+    assert len(pool) >= 5
+    for scenario in pool:
+        assert scenario["validation_status"] == "generated_pending_expert"
+        assert scenario["kaynak_chunk_indeksleri"]
+        missing = [src for src in scenario["kaynak_chunk_indeksleri"] if src not in parents]
+        assert missing == []

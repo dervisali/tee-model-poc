@@ -158,7 +158,10 @@ def _run_chat_rows(questions: list[dict], *, language_override: str | None) -> l
             "level": item.get("level"),
             "question": item.get("question"),
             "validation_status": item.get("validation_status"),
-            "citation_passed": bool(report.get("passed")),
+            "citation_passed": bool(
+                report.get("citation_accuracy_passed", report.get("passed"))
+            ),
+            "grounding_passed": bool(report.get("grounding_passed", report.get("passed"))),
             "cited_count": report.get("cited_count", 0),
             "retrieved_count": report.get("retrieved_count", 0),
             "invalid_parent_ids": report.get("invalid_parent_ids", []),

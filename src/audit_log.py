@@ -88,7 +88,14 @@ def build_record(
         "answer": _redact(answer or ""),
         "source_parent_ids": [s.get("parent_id") for s in (sources or []) if s.get("parent_id")],
         "source_count": len(sources or []),
-        "citation_passed": (citation_report or {}).get("passed"),
+        "citation_passed": (citation_report or {}).get(
+            "citation_accuracy_passed",
+            (citation_report or {}).get("passed"),
+        ),
+        "grounding_passed": (citation_report or {}).get(
+            "grounding_passed",
+            (citation_report or {}).get("passed"),
+        ),
         "cited_parent_ids": (citation_report or {}).get("cited_parent_ids"),
         "input_verdict": input_verdict,
         "output_verdict": output_verdict,

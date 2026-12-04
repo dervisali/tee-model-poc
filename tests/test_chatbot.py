@@ -31,7 +31,8 @@ def test_validate_citations_rejects_unknown_parent_id():
 
 def test_validate_citations_passes_with_one_valid_despite_invalid():
     """Bir geçerli atıf varsa, tek bir geçersiz/uydurma id yanıtı düşürmemeli;
-    geçersiz id raporlanır ama grounding kapısı reddetmez (d03 regresyonu)."""
+    geçersiz id raporlanır ama grounding kapısı reddetmez (d03 regresyonu).
+    M4 citation accuracy ise bu yanıtı geçer saymamalı."""
     from src.chatbot import validate_citations
 
     sources = [{"parent_id": "manuel-exacor_par5"}]
@@ -43,6 +44,8 @@ def test_validate_citations_passes_with_one_valid_despite_invalid():
     report = validate_citations(answer, sources)
 
     assert report["passed"] is True
+    assert report["grounding_passed"] is True
+    assert report["citation_accuracy_passed"] is False
     assert report["valid_parent_ids"] == ["manuel-exacor_par5"]
     assert report["invalid_parent_ids"] == ["dalf-c1_par24_bogus"]
 
@@ -58,6 +61,7 @@ def test_validate_citations_accepts_dash_variants_and_keeps_internal_hyphens():
         answer = f"Halo etkisi [Kaynak: manuel-exacor.pdf {sep} manuel-exacor_par5]."
         report = validate_citations(answer, sources)
         assert report["passed"] is True, f"sep={sep!r} should be accepted"
+        assert report["citation_accuracy_passed"] is True
         assert report["cited_parent_ids"] == ["manuel-exacor_par5"]
         assert report["invalid_parent_ids"] == []
 

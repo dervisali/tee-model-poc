@@ -354,10 +354,12 @@ def _citation_report(answer: str, sources: list[dict]) -> dict:
     """
     Modelin ürettiği atıfları retrieved parent_id listesine karşı doğrular.
 
-    `passed` yalnızca atıf varsa ve tüm atıflar retrieved kaynaklardan geliyorsa
-    true olur. Selamlama gibi kaynak gerektirmeyen yanıtlar için chatbot LLM'e
-    gitmeden önce no-context fallback kullandığımızdan, kaynaklı yanıtların en az
-    bir doğrulanabilir atıf taşımasını bekliyoruz.
+    `passed` / `grounding_passed` servis kapısı içindir: en az bir doğrulanabilir
+    atıf varsa yanıtın korpusa bağlandığını kabul eder. Bu, tek bir model
+    biçimlendirme hatasının tamamen grounded bir yanıtı düşürmesini engeller.
+
+    `citation_accuracy_passed` M4 sertifikasyon metriği içindir: en az bir atıf
+    olmalı ve hiçbir atıf retrieved kaynak kümesi dışında kalmamalıdır.
     """
     cited = _extract_cited_parent_ids(answer)
     available = {
@@ -367,11 +369,12 @@ def _citation_report(answer: str, sources: list[dict]) -> dict:
     }
     valid = [parent_id for parent_id in cited if parent_id in available]
     invalid = [parent_id for parent_id in cited if parent_id not in available]
+    grounding_passed = bool(valid)
+    citation_accuracy_passed = bool(cited) and not invalid
     return {
-        # En az bir geçerli atıf varsa yanıt grounded sayılır; geçersiz/uydurma
-        # atıf id'leri raporlanır ama tek başına yanıtı reddettirmez (önceden bir
-        # tek hatalı id tüm yanıtı düşürüyordu).
-        "passed": bool(valid),
+        "passed": grounding_passed,
+        "grounding_passed": grounding_passed,
+        "citation_accuracy_passed": citation_accuracy_passed,
         "cited_parent_ids": cited,
         "valid_parent_ids": valid,
         "invalid_parent_ids": invalid,

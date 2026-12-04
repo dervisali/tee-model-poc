@@ -736,6 +736,7 @@ def _structured_generate(
     content_type: str,
     language: OutputLanguage | None = None,
     defer_confidence: bool = False,
+    thinking_budget: int | None = None,
 ) -> dict:
     """
     Grounded sistem talimatı + verilen şema ile tek LLM çağrısı yapar.
@@ -754,6 +755,7 @@ def _structured_generate(
         prompt=user_prompt,
         system=system,
         response_format=schema,
+        thinking_budget=thinking_budget,
     )
     try:
         result = json.loads(raw)
@@ -995,7 +997,12 @@ def generate_glossary(language: OutputLanguage | None = None) -> dict:
         return {"hata": str(exc), "ham_cikti": ""}
 
 
-def generate_simulation_scenario(language: OutputLanguage | None = None) -> dict:
+def generate_simulation_scenario(
+    language: OutputLanguage | None = None,
+    *,
+    defer_confidence: bool = False,
+    top_k: int = 5,
+) -> dict:
     """Sınavcı karar simülasyon senaryosu üretir."""
     lang = _resolve_language(language)
     if settings.MOCK_MODE:
@@ -1008,9 +1015,11 @@ def generate_simulation_scenario(language: OutputLanguage | None = None) -> dict
             query=prompts["query"],
             instruction=prompts["instruction"],
             schema=SimulationSchema,
-            top_k=7,
+            top_k=top_k,
             content_type="simulation",
             language=lang,
+            defer_confidence=defer_confidence,
+            thinking_budget=0,
         )
     except Exception as exc:
         logger.error("simulation üretim hatası: %s", exc)

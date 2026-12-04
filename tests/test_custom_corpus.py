@@ -1,0 +1,235 @@
+from io import BytesIO
+import time
+
+from src import custom_corpus
+
+
+def _wait_until(predicate, timeout_s: float = 3.0):
+    deadline = time.time() + timeout_s
+    last = None
+    while time.time() < deadline:
+        last = predicate()
+        if last:
+            return last
+        time.sleep(0.05)
+    return last
+
+
+def test_custom_corpus_infers_topic_and_isolates_workspaces(tmp_path, monkeypatch):
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+    finance = BytesIO(
+        b"Revenue recognition policy. Deferred revenue is recognized when performance obligations are satisfied."
+    )
+    health = BytesIO(
+        b"Clinical triage protocol. Patients with fever and respiratory symptoms need rapid assessment."
+    )
+
+    summary_a = custom_corpus.save_uploaded_documents(
+        "workspace-a",
+        [("finance.txt", finance)],
+        root=tmp_path,
+    )
+    summary_b = custom_corpus.save_uploaded_documents(
+        "workspace-b",
+        [("health.txt", health)],
+        root=tmp_path,
+    )
+
+    assert "revenue" in summary_a["topic"]["label"]
+    assert "clinical" in summary_b["topic"]["label"] or "triage" in summary_b["topic"]["label"]
+    assert summary_a["vector_index"]["backend"] == "chroma"
+    assert summary_a["vector_index"]["vector_count"] == 1
+    assert summary_b["vector_index"]["path"] != summary_a["vector_index"]["path"]
+
+    hits_a = custom_corpus.retrieve_custom_context("workspace-a", "revenue obligations", root=tmp_path)
+    hits_b = custom_corpus.retrieve_custom_context("workspace-b", "revenue obligations", root=tmp_path)
+
+    assert hits_a[0]["filename"] == "finance.txt"
+    assert hits_a[0]["retrieval_backend"] == "vector"
+    assert "Revenue recognition" in hits_a[0]["parent_text"]
+    assert hits_b[0]["filename"] == "health.txt"
+    assert hits_b[0]["retrieval_backend"] == "vector"
+    assert "Revenue recognition" not in hits_b[0]["parent_text"]
+
+
+def test_custom_material_uses_uploaded_topic_in_mock_mode(tmp_path, monkeypatch):
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+    custom_corpus.save_uploaded_documents(
+        "workspace",
+        [("solar.md", BytesIO(b"Solar panels convert sunlight into electricity. Inverters manage grid connection."))],
+        topic_hint="solar energy onboarding",
+        root=tmp_path,
+    )
+
+    material = custom_corpus.generate_custom_material(
+        "workspace",
+        material_type="study_guide",
+        audience="technicians",
+        root=tmp_path,
+    )
+
+    assert material["konu"] == "solar energy onboarding"
+    assert material["materyal_turu"] == "study_guide"
+    assert material["kaynak_referanslari"]
+    assert material["topic_status"] == "user_hint"
+
+
+def test_custom_simulation_uses_domain_prompt_shape_and_sources(tmp_path, monkeypatch):
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+    custom_corpus.save_uploaded_documents(
+        "workspace",
+        [
+            (
+                "warehouse.txt",
+                BytesIO(
+                    b"Warehouse safety protocol requires forklift operators to inspect brakes, horns, "
+                    b"and pedestrian zones before entering shared aisles."
+                ),
+            )
+        ],
+        topic_hint="warehouse safety",
+        root=tmp_path,
+    )
+
+    simulation = custom_corpus.generate_custom_material(
+        "workspace",
+        material_type="simulation",
+        audience="forklift operators",
+        root=tmp_path,
+    )
+
+    assert simulation["materyal_turu"] == "simulation"
+    assert simulation["konu"] == "warehouse safety"
+    assert simulation["senaryo_basligi"]
+    assert simulation["soru"]
+    assert simulation["kaynak_referanslari"] == ["doc1_par0"]
+    assert sum(1 for option in simulation["secenekler"] if option["dogru_mu"]) == 1
+    assert all(option["geri_bildirim"] for option in simulation["secenekler"])
+
+
+def test_custom_corpus_detects_relationships_between_uploaded_documents(tmp_path, monkeypatch):
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+
+    summary = custom_corpus.save_uploaded_documents(
+        "workspace",
+        [
+            (
+                "forklift-policy.txt",
+                BytesIO(
+                    b"Forklift operators must complete inspection before entering the warehouse aisle. "
+                    b"Inspection includes brakes, horn, and pedestrian zone checks."
+                ),
+            ),
+            (
+                "warehouse-incident.txt",
+                BytesIO(
+                    b"Warehouse incident reports show forklift pedestrian zone violations when inspection "
+                    b"steps are skipped during shift handover."
+                ),
+            ),
+        ],
+        topic_hint="warehouse safety",
+        root=tmp_path,
+    )
+
+    assert len(summary["document_profiles"]) == 2
+    assert summary["document_relationships"]
+    rel = summary["document_relationships"][0]
+    assert rel["relation_type"] in {"shared_concepts", "strong_overlap"}
+    assert {"forklift", "inspection", "warehouse"} & set(rel["shared_keywords"])
+
+
+def test_custom_question_answer_uses_vector_sources(tmp_path, monkeypatch):
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+    custom_corpus.save_uploaded_documents(
+        "workspace",
+        [
+            (
+                "incident-response.txt",
+                BytesIO(
+                    b"Incident response requires triage, containment, evidence preservation, "
+                    b"and escalation to the security lead."
+                ),
+            )
+        ],
+        topic_hint="incident response",
+        root=tmp_path,
+    )
+
+    answer = custom_corpus.answer_custom_question(
+        "workspace",
+        "What steps are required for incident response?",
+        root=tmp_path,
+    )
+
+    assert answer["konu"] == "incident response"
+    assert "triage" in answer["cevap"].lower()
+    assert answer["kaynak_referanslari"] == ["doc1_par0"]
+    assert answer["ilgili_dosyalar"] == ["incident-response.txt"]
+    assert answer["yetersiz_kanit"] is False
+
+
+def test_custom_background_index_job_prefetches_first_simulation(tmp_path, monkeypatch):
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+
+    job = custom_corpus.start_custom_index_job(
+        "background-workspace",
+        [
+            (
+                "safety.txt",
+                BytesIO(
+                    b"Runway safety procedure requires inspection, debris reporting, "
+                    b"and escalation before aircraft movement resumes."
+                ),
+            )
+        ],
+        topic_hint="runway safety",
+        root=tmp_path,
+    )
+
+    assert job["status"] in {"queued", "running"}
+    status = _wait_until(
+        lambda: (
+            s if (s := custom_corpus.get_custom_index_status("background-workspace", root=tmp_path))["status"] == "complete"
+            else None
+        )
+    )
+
+    assert status is not None
+    assert status["summary"]["topic"]["label"] == "runway safety"
+    assert status["summary"]["vector_index"]["vector_count"] == 1
+
+    warmed = _wait_until(
+        lambda: custom_corpus.pop_ready_prefetched_material(
+            "background-workspace",
+            material_type="simulation",
+            language="fr",
+            audience="apprenants",
+            root=tmp_path,
+        )
+    )
+
+    assert warmed is not None
+    assert warmed["materyal_turu"] == "simulation"
+    assert warmed["konu"] == "runway safety"
+    assert warmed["kaynak_referanslari"] == ["doc1_par0"]
+
+
+def test_custom_generation_normalizes_sources_and_single_correct_answer():
+    result = {
+        "kaynak_referanslari": ["doc9_par9", "doc1_par1"],
+        "secenekler": [
+            {"id": "a", "dogru_mu": True, "kaynak_chunk_indeksleri": ["fake"]},
+            {"id": "b", "dogru_mu": True, "kaynak_chunk_indeksleri": ["doc1_par0"]},
+        ],
+        "dogru_cevap_id": "b",
+    }
+
+    custom_corpus._normalize_material_sources(result, ["doc1_par0", "doc1_par1"])
+    custom_corpus._normalize_simulation_answer(result)
+
+    assert result["kaynak_referanslari"] == ["doc1_par1"]
+    assert result["secenekler"][0]["kaynak_chunk_indeksleri"] == ["doc1_par0"]
+    assert result["secenekler"][1]["kaynak_chunk_indeksleri"] == ["doc1_par0"]
+    assert [option["dogru_mu"] for option in result["secenekler"]] == [False, True]
+    assert result["dogru_cevap_id"] == "b"

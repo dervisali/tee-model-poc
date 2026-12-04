@@ -24,7 +24,7 @@ from typing import Iterator, NamedTuple
 logger = logging.getLogger(__name__)
 
 
-SUPPORTED_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".docx", ".pptx", ".jpeg", ".jpg", ".png"})
+SUPPORTED_EXTENSIONS: frozenset[str] = frozenset({".pdf", ".docx", ".pptx", ".txt", ".md", ".jpeg", ".jpg", ".png"})
 IMAGE_EXTENSIONS: frozenset[str] = frozenset({".jpeg", ".jpg", ".png"})
 
 
@@ -230,6 +230,12 @@ def load_pptx(path: Path) -> list[PageContent]:
     return pages
 
 
+def load_text(path: Path) -> list[PageContent]:
+    """Plain text / Markdown loader; returns one logical page."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return [PageContent(text=_normalize(text), page=None, total_pages=1)]
+
+
 def load_image_ocr(path: Path, *, lang: str = "fra") -> list[PageContent]:
     """
     pytesseract ile bir imajı OCR eder; tek PageContent döner.
@@ -267,6 +273,8 @@ def load_document(path: Path) -> list[PageContent]:
         return load_docx(path)
     if ext == ".pptx":
         return load_pptx(path)
+    if ext in {".txt", ".md"}:
+        return load_text(path)
     if ext in IMAGE_EXTENSIONS:
         return load_image_ocr(path)
     raise LoaderError(f"Desteklenmeyen uzantı: {ext}")

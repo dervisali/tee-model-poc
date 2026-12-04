@@ -98,9 +98,9 @@ User query
 
 ## Known Issues
 
-- **Milestones M3/M4 — MEASURED 2026-06-07, both clear their numeric gates (engineering-grade; mind the caveats).** Eval = `evaluation/delf_questions.json` (50 bilingual Q&A).
+- **Milestones M3/M4 — M3 measured; strict M4 requires remeasurement (engineering-grade; mind the caveats).** Eval = `evaluation/delf_questions.json` (50 bilingual Q&A).
   - **M3** (top-3 recall ≥90%): **93%** (recall@5 = 0.95). ⚠️ ONLY with the source-recall levers now in `.env` (`ENABLE_AUTO_METADATA_FILTER`, `ENABLE_SOURCE_HINTS`, `ENABLE_SOURCE_DIVERSIFICATION`); committed defaults (levers off) ≈ 70%. Artifacts: `evaluation/results/recall_baseline_*.json`, `lever_sweep_*.json`.
-  - **M4** (citation accuracy ≥95%): **96% (48/50)** after the d39/d03 safety fixes (commit `e217f42`); deterministic floor ~94%, ~1 pt is generation variance; d04/d40 still fail (model emits 0 citations despite correct retrieval). Artifact: `evaluation/results/citation_grounding_*.json`.
+  - **M4** (citation accuracy ≥95%): previous 96% (48/50) runs used the relaxed serving-grounding boolean. The code now separates `grounding_passed` from strict `citation_accuracy_passed`; rerun `scripts.measure_citation_grounding` before quoting M4.
   - **⚠️ Eval is AI-validated, NOT expert-validated** (project decision). Engineering metrics, **not** a formal certification (`scripts.apply_expert_validation` rejects the AI-marked review; no `*.validated.json`/manifest). **Unsupervised-production = still 🔴 NO-GO** (`PRODUCTION_READINESS.md`).
   - **DB-read caution:** direct ChromaDB reads can mutate `chroma.sqlite3`; measure against a disposable copy and verify the live DB hash (see `scripts/lever_sweep.py`).
 - **App header says "TEE"** — The main title still shows the old acronym; DELF rebrand of the header is pending.

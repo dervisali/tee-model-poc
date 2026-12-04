@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TEE-Model — Improvement Brainstorm</title>
+  <style>
+    :root {
+      --blue:   #2563eb;
+      --indigo: #4f46e5;
+      --green:  #16a34a;
+      --amber:  #d97706;
+      --red:    #dc2626;
+      --gray:   #6b7280;
+      --light:  #f8fafc;
+      --border: #e2e8f0;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f1f5f9;
+      color: #1e293b;
+      line-height: 1.6;
+    }
+
+    /* ── HEADER ── */
+    header {
+      background: linear-gradient(135deg, #1e3a8a 0%, #4f46e5 100%);
+      color: #fff;
+      padding: 3rem 2rem 2.5rem;
+      text-align: center;
+    }
+    header h1 { font-size: 2.2rem; font-weight: 700; letter-spacing: -0.5px; }
+    header p  { margin-top: 0.5rem; opacity: 0.85; font-size: 1.05rem; }
+    .meta-row {
+      display: flex; justify-content: center; gap: 2rem;
+      margin-top: 1.5rem; flex-wrap: wrap;
+    }
+    .meta-badge {
+      background: rgba(255,255,255,0.15);
+      border: 1px solid rgba(255,255,255,0.3);
+      border-radius: 999px;
+      padding: 0.3rem 1rem;
+      font-size: 0.82rem;
+      font-weight: 500;
+    }
+
+    /* ── NAV TABS ── */
+    nav {
+      background: #fff;
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 100;
+      display: flex; overflow-x: auto; gap: 0;
+    }
+    nav a {
+      display: block; white-space: nowrap;
+      padding: 0.9rem 1.4rem;
+      color: var(--gray); font-size: 0.87rem; font-weight: 500;
+      text-decoration: none; border-bottom: 3px solid transparent;
+      transition: all 0.15s;
+    }
+    nav a:hover { color: var(--blue); background: #f8fafc; }
+    nav a.active { color: var(--blue); border-bottom-color: var(--blue); }
+
+    /* ── LAYOUT ── */
+    main { max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    section { margin-bottom: 3rem; scroll-margin-top: 60px; }
+    section > h2 {
+      font-size: 1.45rem; font-weight: 700;
+      color: #0f172a;
+      padding-bottom: 0.6rem;
+      border-bottom: 2px solid var(--border);
+      margin-bottom: 1.5rem;
+      display: flex; align-items: center; gap: 0.5rem;
+    }
+    section > h2 .tag {
+      font-size: 0.7rem; font-weight: 600; letter-spacing: 0.05em;
+      text-transform: uppercase;
+      background: var(--blue); color: #fff;
+      border-radius: 4px; padding: 0.15rem 0.5rem;
+    }
+    section > h2 .tag.agent2 { background: var(--indigo); }
+    section > h2 .tag.both   { background: var(--green); }
+
+    /* ── CARDS ── */
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 1.25rem;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.4rem;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+      transition: box-shadow 0.15s;
+    }
+    .card:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.09); }
+    .card h3 {
+      font-size: 1rem; font-weight: 600; color: #0f172a;
+      margin-bottom: 0.55rem; display: flex; align-items: center; gap: 0.4rem;
+    }
+    .card p  { font-size: 0.875rem; color: #475569; }
+    .card ul { padding-left: 1.2rem; margin-top: 0.5rem; }
+    .card ul li { font-size: 0.85rem; color: #475569; margin-bottom: 0.25rem; }
+
+    /* ── EFFORT BADGES ── */
+    .effort {
+      display: inline-flex; align-items: center; gap: 0.3rem;
+      font-size: 0.72rem; font-weight: 600;
+      border-radius: 999px; padding: 0.2rem 0.65rem;
+      margin-top: 0.85rem;
+    }
+    .effort.low    { background: #dcfce7; color: #166534; }
+    .effort.medium { background: #fef9c3; color: #854d0e; }
+    .effort.high   { background: #fee2e2; color: #991b1b; }
+
+    /* ── PRIORITY TABLE ── */
+    table {
+      width: 100%; border-collapse: collapse;
+      font-size: 0.875rem; background: #fff;
+      border: 1px solid var(--border); border-radius: 8px;
+      overflow: hidden;
+    }
+    thead { background: #f1f5f9; }
+    th { padding: 0.75rem 1rem; text-align: left; font-weight: 600; color: #374151; }
+    td { padding: 0.7rem 1rem; border-top: 1px solid var(--border); vertical-align: top; }
+    tr:hover td { background: #f8fafc; }
+    .impact-high   { color: var(--green);  font-weight: 600; }
+    .impact-medium { color: var(--amber);  font-weight: 600; }
+    .impact-low    { color: var(--gray); }
+
+    /* ── CALLOUT BOXES ── */
+    .callout {
+      border-left: 4px solid;
+      border-radius: 0 8px 8px 0;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1.25rem;
+      font-size: 0.875rem;
+    }
+    .callout.info    { border-color: var(--blue);   background: #eff6ff; }
+    .callout.warning { border-color: var(--amber);  background: #fffbeb; }
+    .callout.success { border-color: var(--green);  background: #f0fdf4; }
+    .callout.danger  { border-color: var(--red);    background: #fef2f2; }
+    .callout strong  { display: block; margin-bottom: 0.3rem; }
+
+    /* ── CODE BLOCKS ── */
+    .code-block {
+      background: #1e293b; color: #e2e8f0;
+      border-radius: 8px; padding: 1rem 1.25rem;
+      font-family: "JetBrains Mono", "Fira Code", monospace;
+      font-size: 0.8rem; line-height: 1.65;
+      overflow-x: auto; margin: 0.75rem 0;
+    }
+    .code-block .kw  { color: #93c5fd; }
+    .code-block .str { color: #86efac; }
+    .code-block .cm  { color: #64748b; }
+    .code-block .fn  { color: #fde68a; }
+
+    /* ── UI MOCKUPS ── */
+    .mockup {
+      background: #1e293b; color: #94a3b8;
+      border-radius: 8px; padding: 1rem 1.25rem;
+      font-family: "JetBrains Mono", "Fira Code", monospace;
+      font-size: 0.78rem; line-height: 1.7;
+      overflow-x: auto; margin: 0.75rem 0;
+      white-space: pre;
+    }
+    .mockup .hi  { color: #34d399; }
+    .mockup .hi2 { color: #fbbf24; }
+    .mockup .hi3 { color: #818cf8; }
+
+    /* ── RISK TABLE ── */
+    .risk-grid {
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 1rem; margin-top: 0.75rem;
+    }
+    @media (max-width: 640px) { .risk-grid { grid-template-columns: 1fr; } }
+
+    /* ── ROADMAP ── */
+    .roadmap { display: flex; flex-direction: column; gap: 1rem; }
+    .roadmap-week {
+      background: #fff; border: 1px solid var(--border);
+      border-radius: 10px; padding: 1.25rem 1.4rem;
+    }
+    .roadmap-week h4 { font-size: 0.95rem; font-weight: 700; margin-bottom: 0.75rem; }
+    .roadmap-week.w1 { border-left: 4px solid var(--green); }
+    .roadmap-week.w2 { border-left: 4px solid var(--blue); }
+    .roadmap-week.w3 { border-left: 4px solid var(--indigo); }
+    .roadmap-week.w4 { border-left: 4px solid var(--amber); }
+    .roadmap-item {
+      display: flex; align-items: flex-start; gap: 0.6rem;
+      padding: 0.4rem 0; border-top: 1px solid #f1f5f9; font-size: 0.85rem;
+    }
+    .roadmap-item:first-of-type { border-top: none; }
+    .roadmap-item .dot {
+      width: 8px; height: 8px; border-radius: 50%; margin-top: 0.45rem; flex-shrink: 0;
+    }
+    .dot-green  { background: var(--green); }
+    .dot-blue   { background: var(--blue); }
+    .dot-indigo { background: var(--indigo); }
+    .dot-amber  { background: var(--amber); }
+
+    /* ── SECTION DIVIDER ── */
+    .agent-label {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      background: #eff6ff; color: var(--blue);
+      border: 1px solid #bfdbfe; border-radius: 8px;
+      padding: 0.5rem 1rem; font-size: 0.82rem; font-weight: 600;
+      margin-bottom: 1.25rem;
+    }
+    .agent-label.a2 { background: #eef2ff; color: var(--indigo); border-color: #c7d2fe; }
+
+    /* ── FEATURE DETAIL ── */
+    .feature-block {
+      background: #fff; border: 1px solid var(--border);
+      border-radius: 10px; padding: 1.4rem;
+      margin-bottom: 1.25rem;
+    }
+    .feature-block h3 {
+      font-size: 1.05rem; font-weight: 700; color: #0f172a;
+      margin-bottom: 0.75rem; display: flex; align-items: center;
+      gap: 0.5rem; flex-wrap: wrap;
+    }
+    .feature-block h4 {
+      font-size: 0.88rem; font-weight: 600; color: #334155;
+      margin: 1rem 0 0.4rem;
+    }
+    .feature-block p, .feature-block li {
+      font-size: 0.875rem; color: #475569;
+    }
+    .feature-block ul { padding-left: 1.2rem; }
+    .feature-block ul li { margin-bottom: 0.3rem; }
+  </style>
+</head>
+<body>
+
+<!-- ═══════════════════════════ HEADER ═══════════════════════════ -->
+<header>
+  <h1>TEE-Model — Improvement Brainstorm</h1>
+  <p>Two parallel AI agents analysed the codebase and proposed improvements for the DELF/DALF examiner-corrector training system.</p>
+  <div class="meta-row">
+    <span class="meta-badge">Agent 1 — Chatbot &amp; Conversational UX</span>
+    <span class="meta-badge">Agent 2 — Personalisation &amp; Value-Adds</span>
+    <span class="meta-badge">Generated 2026-05-16</span>
+  </div>
+</header>
+
+<!-- ═══════════════════════════ NAV ═══════════════════════════ -->
+<nav>
+  <a href="#quickwins">Quick Wins</a>
+  <a href="#chatbot">Chatbot</a>
+  <a href="#personalisation">Personalisation</a>
+  <a href="#scoring">Scoring Advisor</a>
+  <a href="#modes">Training vs Reference</a>
+  <a href="#deliberation">Deliberation</a>
+  <a href="#tracking">Progress Tracking</a>
+  <a href="#content">Content Gaps</a>
+  <a href="#onboarding">Onboarding</a>
+  <a href="#offline">Offline Mode</a>
+  <a href="#roadmap">Roadmap</a>
+  <a href="#risks">Risks</a>
+</nav>
+
+<!-- ═══════════════════════════ MAIN ═══════════════════════════ -->
+<main>
+
+  <!-- QUICK WINS -->
+  <section id="quickwins">
+    <h2>⚡ Quick Wins <span class="tag both">Both Agents</span></h2>
+    <div class="callout success">
+      <strong>These can be done today — each under 2 hours, no architectural changes.</strong>
+      Fix obvious issues that erode trust with every user.
+    </div>
+    <div class="card-grid">
+      <div class="card">
+        <h3>🇹🇷 TR Mock Fixtures</h3>
+        <p>Turkish mock outputs still describe payroll processes, not DELF correction. A trainee in MOCK_MODE sees completely off-domain content.</p>
+        <ul>
+          <li>Replace <code>_MOCK_PROCESS_MAP</code>, <code>_MOCK_ERROR_CARDS</code>, <code>_MOCK_GLOSSARY</code>, <code>_MOCK_SIMULATION</code> in <code>src/generators.py</code></li>
+          <li>Mirror the existing <code>_MOCK_*_FR</code> fixtures in Turkish</li>
+        </ul>
+        <span class="effort low">⏱ ~1 hour</span>
+      </div>
+      <div class="card">
+        <h3>🏷️ DB Explorer Labels</h3>
+        <p>DB Explorer groups chunks by the legacy <code>source</code> field (<code>tacit</code>/<code>explicit</code>) — terminology from the old payroll corpus. Visible to every user.</p>
+        <ul>
+          <li><code>app.py</code> lines 905–912: switch grouping to <code>doc_type</code></li>
+          <li>Labels should read <code>grille</code>, <code>descripteur</code>, <code>manuel</code>, etc.</li>
+        </ul>
+        <span class="effort low">⏱ ~10 min</span>
+      </div>
+      <div class="card">
+        <h3>💬 Button Tooltips</h3>
+        <p>Every generator button ("Süreç Haritası Oluştur") is unlabelled. Streamlit's <code>help=</code> parameter is supported natively and is unused.</p>
+        <ul>
+          <li>Add <code>help="..."</code> to all 4 generator buttons</li>
+          <li>Explain what the output is and how it maps to a real habilitation session</li>
+        </ul>
+        <span class="effort low">⏱ ~30 min</span>
+      </div>
+      <div class="card">
+        <h3>🔗 Confidence Banner — Source Links</h3>
+        <p>When confidence is low or yellow, the banner lists unsupported claims but gives no actionable pointer.</p>
+        <ul>
+          <li>For each low-confidence claim, surface the nearest source file + excerpt</li>
+          <li><code>lookup_parent_context()</code> already exists — just wire it to the banner</li>
+        </ul>
+        <span class="effort low">⏱ ~2 hours</span>
+      </div>
+      <div class="card">
+        <h3>🔍 Level/Skill Filter in DB Explorer</h3>
+        <p>Every chunk carries <code>level</code> (A1–C1) and <code>skill</code> (PE/PO/CE/CO) metadata. The DB Explorer ignores them entirely.</p>
+        <ul>
+          <li>Add two selectboxes: Level + Skill</li>
+          <li>Pass to ChromaDB <code>where</code> clause (metadata already indexed)</li>
+        </ul>
+        <span class="effort low">⏱ ~2 hours</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHATBOT -->
+  <section id="chatbot">
+    <h2>💬 Chatbot — New Tab 7 <span class="tag">Agent 1</span></h2>
+    <div class="agent-label">Agent 1 — Chatbot Design</div>
+
+    <div class="callout info">
+      <strong>Core value proposition:</strong> Instead of generating one-shot content, let examiners ask free-form questions grounded in the same corpus. "What do I do when two correctors disagree by more than 2 bands?" answered directly, with source citations.
+    </div>
+
+    <div class="feature-block">
+      <h3>🗂️ Architecture</h3>
+      <h4>New files</h4>
+      <ul>
+        <li><code>src/chatbot.py</code> — core conversation engine, turn management, retrieval routing</li>
+        <li><code>src/chat_memory.py</code> — sliding window context (max 10 turns, 3–5 turn window)</li>
+        <li><code>src/chat_prompts.py</code> — DELF-specific system prompts per conversation type</li>
+        <li><code>src/chat_safety.py</code> — guardrails: refuse to "decide" scores, redirect ambiguous scoring to Scoring Advisor</li>
+      </ul>
+      <h4>Modified files</h4>
+      <ul>
+        <li><code>app.py</code> — add Tab 7 "Asistan"</li>
+      </ul>
+    </div>
+
+    <div class="feature-block">
+      <h3>🤖 10 DELF-Specific Chatbot Features</h3>
+      <div class="card-grid" style="margin-top:0.5rem">
+        <div class="card">
+          <h3>1. Dual-Source Synthesis</h3>
+          <p>Combines official grille + tacit examiner knowledge to answer questions that neither source alone can answer completely.</p>
+        </div>
+        <div class="card">
+          <h3>2. Grille Lookup</h3>
+          <p>"What does band 2 mean for B2 PE coherence?" → retrieves grille chunk + explains in plain Turkish or French.</p>
+        </div>
+        <div class="card">
+          <h3>3. Decision Tree Generation</h3>
+          <p>User describes a borderline case → chatbot generates a step-by-step decision tree grounded in the deliberation protocol.</p>
+        </div>
+        <div class="card">
+          <h3>4. Error Card From Question</h3>
+          <p>"What is the halo effect in DELF correction?" → generates a mini error card on-the-fly, saved to the session.</p>
+        </div>
+        <div class="card">
+          <h3>5. Mini Quiz Mode</h3>
+          <p>User types "quiz me on B2 PE" → chatbot generates 3 questions, checks answers, tracks score in session.</p>
+        </div>
+        <div class="card">
+          <h3>6. Atypical Copy Guidance</h3>
+          <p>Describes a candidate production → chatbot retrieves atypical copy protocol and guides through the exception handling steps.</p>
+        </div>
+        <div class="card">
+          <h3>7. Phase Navigator</h3>
+          <p>"I'm in phase 3, double correction — what's next?" → retrieves process map phase 3 and answers contextually.</p>
+        </div>
+        <div class="card">
+          <h3>8. Multilingual Glossary Lookup</h3>
+          <p>"What is a descripteur?" → returns definition in both TR and FR, with source chunk citation.</p>
+        </div>
+        <div class="card">
+          <h3>9. Conflict Resolution Script</h3>
+          <p>Generates a suggested verbal script for the deliberation conversation between two disagreeing correctors.</p>
+        </div>
+        <div class="card">
+          <h3>10. Session Recap</h3>
+          <p>End of session: "What did I ask today?" → chatbot summarises topics covered and flags gaps still unreviewed.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-block">
+      <h3>⚠️ Safety Guardrails</h3>
+      <ul>
+        <li><strong>Never decides scores</strong> — if asked "is this Band 2 or Band 3?", redirects to the Scoring Advisor (Tab to be built) with explicit disclaimer</li>
+        <li><strong>Always cites sources</strong> — every factual answer includes <code>[Kaynak: filename.pdf — parent_id]</code></li>
+        <li><strong>Turn limit</strong> — max 10 turns per session; after that, offers to start a new thread (prevents context drift)</li>
+        <li><strong>No exam content generation</strong> — refuses requests to generate exam subjects or candidate responses</li>
+      </ul>
+      <span class="effort medium">⏱ 3–4 days total</span>
+    </div>
+  </section>
+
+  <!-- PERSONALISATION -->
+  <section id="personalisation">
+    <h2>🎯 Personalisation — Session Context <span class="tag agent2">Agent 2</span></h2>
+    <div class="agent-label a2">Agent 2 — Broader Value-Adds</div>
+
+    <div class="callout info">
+      <strong>This is the single highest-leverage feature.</strong> Adding a level + skill selector enables all downstream personalisation for free — the corpus metadata is already indexed in ChromaDB.
+    </div>
+
+    <div class="feature-block">
+      <h3>📌 Always-visible Context Selector</h3>
+      <div class="mockup"><span class="hi">┌─────────────────────────────────────────────────┐</span>
+<span class="hi">│ 📌 Contexte d'aujourd'hui                        │</span>
+<span class="hi">├─────────────────────────────────────────────────┤</span>
+│ Niveau DELF:  [A1 | A2 | B1 | <span class="hi2">B2</span> | C1 | Tous]  │
+│ Compétence:   [<span class="hi2">PE</span> | PO | CE | CO | Toutes]     │
+│ Session:      "2026-05-16 09:45 — Correcteurs B2 PE"  │
+<span class="hi">└─────────────────────────────────────────────────┘</span></div>
+      <h4>Generator integration</h4>
+      <ul>
+        <li><code>generate_process_map()</code> — steps filtered to level (A1 = simpler grille, fewer criteria)</li>
+        <li><code>generate_error_cards()</code> — B2 PE examiners see "halo effect on production écrite criterion X"</li>
+        <li><code>generate_glossary()</code> — shows only PE-relevant terms, not CO listening descriptors</li>
+        <li><code>generate_simulation_scenario()</code> — level-appropriate dilemma (B1 penmanship vs C1 rhetoric nuance)</li>
+      </ul>
+      <h4>Technical change</h4>
+      <p>Retrofit <code>retrieve_context()</code> to accept <code>metadata_filters: dict[str, str]</code> and pass to ChromaDB <code>where</code> clause. 2 new session_state keys.</p>
+      <span class="effort low">⏱ 2–3 hours</span>
+    </div>
+
+    <div class="feature-block">
+      <h3>🔄 Additional Personalisation Ideas</h3>
+      <ul>
+        <li><strong>Adaptive simulation difficulty</strong> — 3 correct answers in a row → next query adds "cas limite", "copie atypique" terms</li>
+        <li><strong>Language preference persistence</strong> — persist output_language via <code>st.query_params</code> so sidebar toggle survives page reload</li>
+        <li><strong>Gap-targeted remediation</strong> — if approval log shows 3/5 halo-effect cards rejected, auto-generate a focused simulation next session</li>
+        <li><strong>Role-based profiles</strong> — store certified level(s), years of experience, weak zones inferred from approval history</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- SCORING ADVISOR -->
+  <section id="scoring">
+    <h2>📊 Scoring Advisor — New Generator <span class="tag agent2">Agent 2</span></h2>
+
+    <div class="callout warning">
+      <strong>Highest unique value of all proposed features.</strong> No existing DELF tool offers AI-assisted band guidance grounded in the official grille. Requires careful guardrails to prevent score inflation.
+    </div>
+
+    <div class="feature-block">
+      <h3>🎯 Use Case</h3>
+      <p>An examiner is marking a B2 PE exam. The candidate wrote a polished 200-word text, but the examiner is torn between band 2 and band 3. They paste the response and ask: "Where should this score?" The system retrieves the actual B2 PE grille, compares the text against each band, and returns a grounded recommendation.</p>
+    </div>
+
+    <div class="feature-block">
+      <h3>📤 Output Structure</h3>
+      <div class="mockup"><span class="hi">┌─────────────────────────────────────────────────────────┐</span>
+<span class="hi">│ 📊 Avis de Notation — B2 PE                             │</span>
+<span class="hi">├─────────────────────────────────────────────────────────┤</span>
+│ Bande 0:  ●○○○ 15% match — trop simple, orthographe    │
+│ Bande 1:  ●●●○ 67% match — correct mais répétitif      │
+│ <span class="hi2">Bande 2:  ●●●● 92% match — ✅ RECOMMANDÉ              </span>│
+│ Bande 3:  ●●○○ 38% match — pas assez de complexité     │
+│                                                         │
+│ <span class="hi2">💡 Recommendation: Bande 2 (confiance 0.92)           </span>│
+│                                                         │
+│ Justification:                                          │
+│ Ce texte démontre une bonne maîtrise de la structure    │
+│ et du vocabulaire B2. Cependant, il manque la finesse   │
+│ d'expression attendue pour la bande 3.                  │
+│                                                         │
+│ <span class="hi3">⚠️  Cet avis est généré par IA. Seul l'examinateur   </span>│
+│ <span class="hi3">    est responsable de la décision finale.            </span>│
+<span class="hi">└─────────────────────────────────────────────────────────┘</span></div>
+    </div>
+
+    <div class="feature-block">
+      <h3>🧱 Pydantic Schema</h3>
+      <div class="code-block"><span class="kw">class</span> <span class="fn">BandAnalysis</span>(BaseModel):
+    band: <span class="kw">int</span>                   <span class="cm"># 0, 1, 2, or 3</span>
+    match_percent: <span class="kw">float</span>          <span class="cm"># 0.0 to 1.0</span>
+    strengths: list[<span class="kw">str</span>]
+    gaps: list[<span class="kw">str</span>]
+
+<span class="kw">class</span> <span class="fn">ScoringAdviceSchema</span>(BaseModel):
+    level: <span class="kw">str</span>
+    skill: <span class="kw">str</span>
+    bands: list[BandAnalysis]       <span class="cm"># sorted by match_percent desc</span>
+    recommended_band: <span class="kw">int</span>
+    confidence: <span class="kw">float</span>
+    reasoning: <span class="kw">str</span>
+    examiner_note: <span class="kw">str</span>           <span class="cm"># "Attention: critère X est à la limite..."</span>
+    disclaimer: <span class="kw">str</span>
+    source_grille_chunk: <span class="kw">str</span>      <span class="cm"># snippet of the actual grille</span>
+    kaynak_chunk_indeksleri: list[<span class="kw">str</span>]</div>
+      <span class="effort medium">⏱ 3–4 days</span>
+    </div>
+
+    <div class="feature-block">
+      <h3>⚠️ Risks &amp; Mitigations</h3>
+      <div class="risk-grid">
+        <div class="callout danger"><strong>Risk: AI inflates scores (halo bias)</strong>Blind the model to candidate name; show band reasoning in neutral language; use temperature=0.3 for scoring calls.</div>
+        <div class="callout warning"><strong>Risk: Examiners skip reading the grille</strong>Require expanding the "Grille Snippet" section before the score button activates; first-open tutorial.</div>
+        <div class="callout warning"><strong>Risk: Exam secrecy concerns</strong>Data is local-session-only; never logged or transmitted; strong prominent disclaimer.</div>
+        <div class="callout info"><strong>Risk: M3/M4 unmeasured</strong>Build 10–15 B2 PE / C1 PO exam samples with human-marked bands; measure retrieval + accuracy before shipping.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TRAINING VS REFERENCE MODE -->
+  <section id="modes">
+    <h2>📚 Training vs Reference Mode <span class="tag agent2">Agent 2</span></h2>
+
+    <div class="callout info">
+      <strong>Problem:</strong> A novice trainee and an expert reviewer see the same six-tab UI. Training mode and reference mode need different information density and different content shapes.
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <h3>📚 Training Mode</h3>
+        <ul>
+          <li>Full narrative for each process step</li>
+          <li>Error cards with scenario walkthroughs</li>
+          <li>Simulations with detailed feedback on wrong answers</li>
+          <li>Glossary with usage examples and cross-references</li>
+          <li>Progress bar: "15/15 steps, 8/10 error cards"</li>
+          <li>Quiz embed after process map</li>
+          <li>Branching simulations (choose your path)</li>
+        </ul>
+        <span class="effort low">⏱ 2–3 hours (UI scaffolding)</span>
+      </div>
+      <div class="card">
+        <h3>📖 Reference Mode</h3>
+        <ul>
+          <li>One-liner table: Step | Action | Risk | Source</li>
+          <li>No prose — facts only</li>
+          <li>Citation-first: every item shows source chunk + file</li>
+          <li>Copy-to-clipboard per row</li>
+          <li>Export to Markdown / CSV one-click download</li>
+          <li>Level/skill metadata filter on all views</li>
+        </ul>
+        <span class="effort medium">⏱ 1–2 days (schema + prompt variants)</span>
+      </div>
+    </div>
+
+    <div class="feature-block" style="margin-top:1.25rem">
+      <h3>🔄 Schema Extension for Mode Switching</h3>
+      <p>Single generator, mode parameter, caller chooses rendering. No duplicate code paths.</p>
+      <div class="code-block"><span class="kw">def</span> <span class="fn">generate_process_map</span>(
+    language=<span class="str">"tr"</span>,
+    mode=<span class="str">"training"</span>,     <span class="cm"># or "reference"</span>
+    include_fields=<span class="kw">None</span>   <span class="cm"># ["adim_no", "baslik", "risk"] for reference</span>
+) -> <span class="kw">dict</span>:
+    <span class="cm"># Single generator — Pydantic schema covers all fields</span>
+    <span class="cm"># Renderer decides what to show based on mode</span>
+    ...</div>
+    </div>
+  </section>
+
+  <!-- DELIBERATION ASSISTANT -->
+  <section id="deliberation">
+    <h2>👥 Deliberation Assistant <span class="tag agent2">Agent 2</span></h2>
+
+    <div class="callout success">
+      <strong>Unique capability:</strong> DELF requires two correctors. No existing tool supports two examiners comparing scores, finding the grille boundary, and preparing deliberation talking points.
+    </div>
+
+    <div class="feature-block">
+      <h3>🎯 Use Case</h3>
+      <p>Two examiners independently scored the same B2 PE exam: Examiner A gave Band 2, Examiner B gave Band 1. Before meeting to deliberate, they enter both scores + justifications. The system retrieves the official grille boundary and returns neutral analysis with talking points for the discussion.</p>
+    </div>
+
+    <div class="feature-block">
+      <h3>📤 Output</h3>
+      <div class="mockup"><span class="hi">┌──────────────────────────────────────────────┐</span>
+<span class="hi">│ 👥 Analyse de Délibération — B2 PE          │</span>
+<span class="hi">├──────────────────────────────────────────────┤</span>
+│ Écart: Bande 2 vs Bande 1 (ÉCART = 1)       │
+│ Criticalité: <span class="hi2">⚠️  DÉLIBÉRATION REQUISE        </span>│
+│                                              │
+│ Cause racine:                                │
+│ Les bandes 1 et 2 partagent un chevauchement │
+│ sur le critère "Orthographe &amp; Ponctuation".  │
+│ B2 demande "des erreurs sporadiques".        │
+│                                              │
+│ Correcteur A: Vous avez bien vu la variété   │
+│ Correcteur B: Il est strict sur l'ortho      │
+│                                              │
+│ <span class="hi">Recommandation: Bande 2                       </span>│
+│ Points de discussion:                        │
+│ • La copie montre une bonne maîtrise ici     │
+│ • Les erreurs ortho récurrentes baissent     │
+│ • Dans le doute: prendre bande inférieure    │
+<span class="hi">└──────────────────────────────────────────────┘</span></div>
+      <span class="effort medium">⏱ 2–3 days</span>
+    </div>
+  </section>
+
+  <!-- PROGRESS TRACKING -->
+  <section id="tracking">
+    <h2>📈 Progress Tracking <span class="tag agent2">Agent 2</span></h2>
+
+    <div class="callout warning">
+      <strong>Current state:</strong> Zero tracking. Approval panel counts reset on every page reload. No cumulative training data anywhere.
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <h3>📊 Session Sidebar Widget</h3>
+        <div class="mockup" style="font-size:0.72rem; margin-top:0.5rem">┌─────────────────────────────────┐
+│ 📊 Session Progress             │
+├─────────────────────────────────┤
+│ Session: a1f9e2b3   42 min     │
+│ Context: B2 PE                  │
+│                                 │
+│ ✅ Process Map (4/15 steps)    │
+│ 📍 Error Cards (2/10 read)     │
+│ ✅ Glossary (consulted)        │
+│ 🎮 Simulations (3 att, 66% OK) │
+│                                 │
+│ [📥 Export Log] [🔄 New Sess.] │
+└─────────────────────────────────┘</div>
+        <span class="effort low">⏱ 2 hours</span>
+      </div>
+      <div class="card">
+        <h3>📝 JSONL Log Extension</h3>
+        <p>The system already writes structured JSONL logs. Extend the schema to include:</p>
+        <ul>
+          <li><code>simulation_answer</code> — correct/incorrect, scenario title, trainee_id</li>
+          <li><code>error_card_reviewed</code> — card index, time spent, approve/reject</li>
+          <li><code>process_step_viewed</code> — step number, time spent</li>
+        </ul>
+        <span class="effort low">⏱ 1–2 hours</span>
+      </div>
+      <div class="card">
+        <h3>🗓️ Spaced Repetition</h3>
+        <p>If a trainee answers a "copie atypique" scenario incorrectly, store the topic tag in the mistake log and use it as a retrieval hint on the next session. SM2-style decay scheduling.</p>
+        <span class="effort medium">⏱ 1–2 days</span>
+      </div>
+      <div class="card">
+        <h3>📉 Accuracy Dashboard</h3>
+        <p>New "Rapor" tab: sessions completed, % correct by level (A1–C1), % correct by skill (PE/PO/CE/CO), trend over time. All data from JSONL log.</p>
+        <span class="effort medium">⏱ 1–2 days</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- CONTENT GAPS -->
+  <section id="content">
+    <h2>📂 Content Gaps <span class="tag agent2">Agent 2</span></h2>
+
+    <div class="callout danger">
+      <strong>These are corpus gaps, not code gaps.</strong> No generator can compensate for missing source documents.
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <h3>🔇 CE &amp; CO Skills Absent</h3>
+        <p>Corpus contains only PE and PO grilles and descriptors. Examiners who correct CE (Compréhension Écrite) or CO (Compréhension Orale) tasks are completely unserved.</p>
+        <p style="margin-top:0.5rem"><strong>Fix:</strong> Add CIEP official CE/CO grilles — doubles skill coverage with no code changes.</p>
+      </div>
+      <div class="card">
+        <h3>🚫 No C2 / DALF C2 Material</h3>
+        <p>The <code>Level</code> literal in <code>src/chunk_metadata.py</code> does not include C2 — it stops at C1. DALF C2 examiners are unsupported.</p>
+        <p style="margin-top:0.5rem"><strong>Fix:</strong> Add <code>"c2"</code> to <code>Level</code> type + source documents.</p>
+      </div>
+      <div class="card">
+        <h3>📋 No Atypical Copy Examples</h3>
+        <p>Corpus has a presentation on atypical copies (conceptual) but no worked examples showing how one was actually evaluated. High-value tacit knowledge gap.</p>
+        <p style="margin-top:0.5rem"><strong>Fix:</strong> Curate anonymised atypical copies with annotated correction decisions.</p>
+      </div>
+      <div class="card">
+        <h3>🤝 No Inter-Rater Reliability Guide</h3>
+        <p>No explicit material on how two examiners reconcile divergent scores. The deliberation phase in simulations cites it but the corpus can't ground it properly.</p>
+        <p style="margin-top:0.5rem"><strong>Fix:</strong> Add CIEP délibération protocol document to corpus.</p>
+      </div>
+      <div class="card">
+        <h3>🎤 No PO Evaluation Evidence</h3>
+        <p>Oral production evaluation depends on auditory judgement. The corpus has PO subjects and grilles but no transcripts of actual oral productions with annotation notes.</p>
+        <p style="margin-top:0.5rem"><strong>Fix:</strong> Add annotated oral rubrics or transcribed evaluation sessions.</p>
+      </div>
+      <div class="card">
+        <h3>👤 No Tacit Examiner Knowledge</h3>
+        <p>Old corpus had <code>tacit_interview_raw.txt</code>. DELF corpus has no "what I learned at the habilitation session" equivalent — the practical wisdom of experienced examiners is absent.</p>
+        <p style="margin-top:0.5rem"><strong>Fix:</strong> Structured interviews with experienced DELF examiners.</p>
+      </div>
+    </div>
+
+    <div class="callout info" style="margin-top:1.25rem">
+      <strong>Technical debt — contextual enrichment disabled:</strong> <code>ENABLE_CONTEXTUAL_ENRICHMENT=false</code> in <code>.env</code>. Enabling it adds one Gemini call per chunk (~4950 calls) but delivers ~49% relative improvement in top-20 retrieval failure rate (Anthropic benchmark).
+    </div>
+  </section>
+
+  <!-- ONBOARDING -->
+  <section id="onboarding">
+    <h2>🎓 Onboarding Improvements <span class="tag agent2">Agent 2</span></h2>
+
+    <div class="callout warning">
+      <strong>Current state:</strong> A new user sees six tabs. The first tab requires "Veritabanını Yenile" before anything works — with no explanation. Tab 5 (Prompt Optimizer) is developer-only but visible to every trainee.
+    </div>
+
+    <div class="feature-block">
+      <h3>🧭 Structured Learning Path (3 levels)</h3>
+      <div class="card-grid" style="margin-top:0.5rem">
+        <div class="card">
+          <h3>Level 1: Zero to Habilitaté (~2h)</h3>
+          <ul>
+            <li>Module 1: CECRL overview (A1–C1, 4 skills)</li>
+            <li>Module 2: How to read a grille (10 min interactive)</li>
+            <li>Module 3: 3 error cards to review</li>
+            <li>Quiz: graded, retakes allowed</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Level 2: Calibration (~3h)</h3>
+          <ul>
+            <li>5 sample B2 PE exams, pre-marked by humans</li>
+            <li>Examiner grades each independently</li>
+            <li>System compares → "You're 0.8 points off; likely overweighting syntax"</li>
+            <li>Repeat until 90% agreement</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Level 3: Live Preparation (ongoing)</h3>
+          <ul>
+            <li>Set context (Level + Skill)</li>
+            <li>System unlocks level-specific modules</li>
+            <li>Require 3/10 error cards minimum before first exam</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="feature-block">
+      <h3>🎛️ Role Selection at Launch</h3>
+      <p>Before showing any tabs, ask the user's role. Each role gets a filtered tab set:</p>
+      <ul style="margin-top:0.5rem">
+        <li><strong>Stajyer (Trainee)</strong> — shows only Tab 3 (simulation), progress, curated error cards</li>
+        <li><strong>Sınavcı (Examiner)</strong> — Tabs 2, 3, new Scoring Advisor</li>
+        <li><strong>Uzman / Denetçi (Expert/Supervisor)</strong> — full six tabs + Prompt Optimizer</li>
+      </ul>
+      <span class="effort low">⏱ 1–2 hours</span>
+    </div>
+
+    <div class="feature-block">
+      <h3>🔁 First-Run Wizard</h3>
+      <p>Detect empty ChromaDB (existing <code>get_ingestion_status()</code> call) → show guided overlay instead of info box:</p>
+      <div class="mockup" style="font-size:0.75rem; margin-top:0.5rem">Step 1: Load the corpus (click "Veritabanını Yenile") [→]
+Step 2: Choose your language (sidebar toggle)          [→]
+Step 3: Set your level + skill context                 [→]
+Step 4: Generate your first process map                [▶]</div>
+      <span class="effort low">⏱ 1–2 hours</span>
+    </div>
+  </section>
+
+  <!-- OFFLINE MODE -->
+  <section id="offline">
+    <h2>📴 Offline &amp; Mobile Mode <span class="tag agent2">Agent 2</span></h2>
+
+    <div class="callout warning">
+      <strong>Current state:</strong> Requires Vertex AI + ChromaDB; exam rooms may have no/poor internet. Streamlit's <code>layout="wide"</code> is hostile on mobile screens.
+    </div>
+
+    <div class="feature-block">
+      <h3>📦 Offline Snapshot Package</h3>
+      <p>Admin creates a level-specific offline bundle pre-exam:</p>
+      <div class="mockup" style="font-size:0.75rem; margin-top:0.5rem">tee-model-offline-b2-pe/
+├── process_map.json       <span class="hi"># pre-generated</span>
+├── error_cards.json
+├── glossary.json
+├── simulation.json
+├── grilles/
+│   ├── B2_Grille_PE.pdf
+│   └── B2_Descripteurs_PE.pdf
+├── search_index.sqlite    <span class="hi"># local FTS full-text search</span>
+└── app-offline.html       <span class="hi"># static SPA, runs in browser</span></div>
+      <span class="effort high">⏱ 5–7 days for v1</span>
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <h3>⚡ Quick Offline (MOCK_MODE extension)</h3>
+        <p><code>MOCK_MODE=true</code> already runs the app without API calls. Extend it: after a connected session, cache generated content to <code>content_cache.json</code> and serve from cache when offline.</p>
+        <span class="effort medium">⏱ 1–2 days</span>
+      </div>
+      <div class="card">
+        <h3>📱 Mobile Layout</h3>
+        <p>Wrap mobile-critical tabs (DB Explorer, Simulation) in single-column layout. Detect viewport width via Streamlit JS or custom component.</p>
+        <span class="effort medium">⏱ 1 day</span>
+      </div>
+      <div class="card">
+        <h3>📥 Export-First Strategy</h3>
+        <p>After Expert Approval, one button exports approved content as self-contained HTML/PDF usable on any device without connectivity.</p>
+        <span class="effort low">⏱ 1 day</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ROADMAP -->
+  <section id="roadmap">
+    <h2>🗺️ Recommended Roadmap <span class="tag both">Both Agents</span></h2>
+
+    <div class="roadmap">
+      <div class="roadmap-week w1">
+        <h4>Week 1 — Foundation (no blockers)</h4>
+        <div class="roadmap-item"><span class="dot dot-green"></span><strong>TR mock fixtures rewrite</strong> — 1 hour · src/generators.py · no dependencies</div>
+        <div class="roadmap-item"><span class="dot dot-green"></span><strong>DB Explorer labels fix</strong> — 10 min · app.py lines 905–912</div>
+        <div class="roadmap-item"><span class="dot dot-green"></span><strong>Button tooltips (help=)</strong> — 30 min · app.py</div>
+        <div class="roadmap-item"><span class="dot dot-green"></span><strong>Session context selector</strong> — 2–3h · enables all downstream features</div>
+        <div class="roadmap-item"><span class="dot dot-green"></span><strong>Progress tracking sidebar</strong> — 2h · JSONL log extension</div>
+      </div>
+      <div class="roadmap-week w2">
+        <h4>Week 2 — Core Scoring</h4>
+        <div class="roadmap-item"><span class="dot dot-blue"></span><strong>Scoring Advisor generator</strong> — 3–4 days · highest unique value</div>
+        <div class="roadmap-item"><span class="dot dot-blue"></span><strong>Grille quick-reference card generator</strong> — 1 day</div>
+        <div class="roadmap-item"><span class="dot dot-blue"></span><strong>Training / Reference mode toggle</strong> — 2–3 days</div>
+      </div>
+      <div class="roadmap-week w3">
+        <h4>Week 3 — Collaboration &amp; Chatbot</h4>
+        <div class="roadmap-item"><span class="dot dot-indigo"></span><strong>Deliberation Assistant</strong> — 2–3 days · new generator</div>
+        <div class="roadmap-item"><span class="dot dot-indigo"></span><strong>Chatbot Tab 7</strong> — 3–4 days · new src/ files</div>
+        <div class="roadmap-item"><span class="dot dot-indigo"></span><strong>Onboarding: role selector + first-run wizard</strong> — 1–2 days</div>
+      </div>
+      <div class="roadmap-week w4">
+        <h4>Week 4+ — Nice-to-haves</h4>
+        <div class="roadmap-item"><span class="dot dot-amber"></span><strong>Copie annotation tool</strong> — 2–3 days</div>
+        <div class="roadmap-item"><span class="dot dot-amber"></span><strong>Offline snapshot package v1</strong> — 5–7 days</div>
+        <div class="roadmap-item"><span class="dot dot-amber"></span><strong>Spaced repetition scheduler</strong> — 1–2 days (needs tracking first)</div>
+        <div class="roadmap-item"><span class="dot dot-amber"></span><strong>CE/CO corpus addition</strong> — corpus work, not code</div>
+      </div>
+    </div>
+
+    <!-- Priority table -->
+    <h3 style="margin-top:2rem; margin-bottom:1rem; font-size:1.05rem; font-weight:700;">Full Priority Matrix</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Feature</th>
+          <th>Effort</th>
+          <th>Impact</th>
+          <th>Start</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>TR mock fixtures rewrite</td><td>1 hour</td><td class="impact-high">High</td><td>Now</td></tr>
+        <tr><td>DB Explorer label fix</td><td>10 min</td><td class="impact-medium">Medium</td><td>Now</td></tr>
+        <tr><td>Button tooltips</td><td>30 min</td><td class="impact-medium">Medium</td><td>Now</td></tr>
+        <tr><td>Confidence banner source links</td><td>2 hours</td><td class="impact-medium">Medium</td><td>Now</td></tr>
+        <tr><td>Session context selector (level + skill)</td><td>2–3 hours</td><td class="impact-high">High</td><td>Week 1</td></tr>
+        <tr><td>Progress tracking sidebar</td><td>2 hours</td><td class="impact-medium">Medium</td><td>Week 1</td></tr>
+        <tr><td>Scoring Advisor</td><td>3–4 days</td><td class="impact-high">Very High</td><td>Week 2</td></tr>
+        <tr><td>Grille quick-reference generator</td><td>1 day</td><td class="impact-medium">Medium</td><td>Week 2</td></tr>
+        <tr><td>Training / Reference mode</td><td>2–3 days</td><td class="impact-high">High</td><td>Week 2</td></tr>
+        <tr><td>Deliberation Assistant</td><td>2–3 days</td><td class="impact-high">High</td><td>Week 3</td></tr>
+        <tr><td>Chatbot (Tab 7)</td><td>3–4 days</td><td class="impact-high">High</td><td>Week 3</td></tr>
+        <tr><td>Role selector + onboarding wizard</td><td>2–3 days</td><td class="impact-high">High</td><td>Week 3</td></tr>
+        <tr><td>JSONL accuracy dashboard</td><td>1–2 days</td><td class="impact-medium">Medium</td><td>Week 3</td></tr>
+        <tr><td>Copie annotation tool</td><td>2–3 days</td><td class="impact-high">High</td><td>Week 4</td></tr>
+        <tr><td>Offline snapshot package</td><td>5–7 days</td><td class="impact-medium">Medium</td><td>Week 4+</td></tr>
+        <tr><td>Spaced repetition scheduler</td><td>1–2 days</td><td class="impact-medium">Medium</td><td>Week 4+</td></tr>
+        <tr><td>CE/CO corpus addition</td><td>Corpus work</td><td class="impact-high">High</td><td>Ongoing</td></tr>
+        <tr><td>DALF C2 level support</td><td>Corpus + code</td><td class="impact-low">Low (if needed)</td><td>Future</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- RISKS -->
+  <section id="risks">
+    <h2>⚠️ Risks &amp; Technical Debt <span class="tag both">Both Agents</span></h2>
+
+    <div class="callout danger">
+      <strong>M3/M4 gates still unmeasured.</strong> The bilingual examiner evaluation set does not exist yet. No retrieval quality metrics for the current corpus. Build 30–50 questions with expected sources before shipping Scoring Advisor.
+    </div>
+
+    <div class="card-grid">
+      <div class="card">
+        <h3>🎯 Scoring Inflates Grades</h3>
+        <p><strong>Risk:</strong> AI scoring advisor systematically overestimates candidates.</p>
+        <p style="margin-top:0.4rem"><strong>Mitigation:</strong> Blind candidate names; temperature=0.1; prominent disclaimer; human audit on 20 samples before public use.</p>
+      </div>
+      <div class="card">
+        <h3>🔗 Metadata Filters Break Retrieval</h3>
+        <p><strong>Risk:</strong> Level/skill filters too narrow → zero results for some queries.</p>
+        <p style="margin-top:0.4rem"><strong>Mitigation:</strong> Fallback to "general" level if no level-specific results. Log filter miss rate.</p>
+      </div>
+      <div class="card">
+        <h3>📊 Contextual Enrichment Disabled</h3>
+        <p><strong>ENABLE_CONTEXTUAL_ENRICHMENT=false</strong> in .env. Enabling adds ~4950 Gemini calls but delivers ~49% improvement in top-20 retrieval failure rate.</p>
+        <p style="margin-top:0.4rem"><strong>Action:</strong> Run once on full corpus during a low-traffic window; re-ingest with enrichment on.</p>
+      </div>
+      <div class="card">
+        <h3>🔑 Evaluator Locked to Vertex</h3>
+        <p><code>src/evaluator.py</code> is hard-wired to <code>langchain-google-vertexai</code> and will not work under <code>INFERENCE_BACKEND=public_genai</code>.</p>
+        <p style="margin-top:0.4rem"><strong>Action:</strong> Refactor to use <code>src.llm.generate</code> like other modules.</p>
+      </div>
+      <div class="card">
+        <h3>🏷️ Level C2 Missing from Type</h3>
+        <p><code>Level</code> literal in <code>src/chunk_metadata.py</code> stops at C1. Blocks future DALF C2 corpus additions with a type error.</p>
+        <p style="margin-top:0.4rem"><strong>Action:</strong> Add <code>"c2"</code> to the Literal — 1-line change.</p>
+      </div>
+      <div class="card">
+        <h3>📱 Stale Offline Content</h3>
+        <p><strong>Risk:</strong> Examiners use a month-old offline bundle after corpus updates.</p>
+        <p style="margin-top:0.4rem"><strong>Mitigation:</strong> Version badge + "Last updated" timestamp in bundle; QR code linking to online sync.</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer style="text-align:center; padding:2rem; font-size:0.78rem; color:#94a3b8; border-top:1px solid #e2e8f0; background:#fff;">
+  TEE-Model — DELF/DALF Examiner Training System · Brainstorm generated by two parallel AI agents · 2026-05-16
+</footer>
+
+<script>
+  // Highlight active nav link on scroll
+  const sections = document.querySelectorAll('section[id]');
+  const navLinks = document.querySelectorAll('nav a');
+  const observer = new IntersectionObserver(entries => {
+    entries.forEach(e => {
+      if (e.isIntersecting) {
+        navLinks.forEach(l => l.classList.remove('active'));
+        const active = document.querySelector(`nav a[href="#${e.target.id}"]`);
+        if (active) active.classList.add('active');
+      }
+    });
+  }, { threshold: 0.35 });
+  sections.forEach(s => observer.observe(s));
+</script>
+</body>
+</html>

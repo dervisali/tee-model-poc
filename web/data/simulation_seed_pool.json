@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "tr": [
+    {
+      "pool_id": "seed-tr-b2-po-criteria",
+      "validation_status": "generated_pending_expert",
+      "senaryo_basligi": "B2 Production Orale kriterlerini ayırt etme",
+      "durum_aciklamasi": "Bir sınavcı, DELF B2 production orale değerlendirmesinde adayın iyi yapılandırılmış bir monologue sunduğunu, etkileşimde de sorulara cevap verdiğini; ancak lexical ve morphosyntaxe puanlarını genel izlenime göre birlikte vermek istediğini söyler.",
+      "soru": "Bu durumda en doğru sınavcı yaklaşımı hangisidir?",
+      "secenekler": [
+        {
+          "id": "a",
+          "metin": "Monologue suivi, exercice en interaction, lexique, morphosyntaxe ve système phonologique kriterlerini ayrı ayrı grille üzerinden değerlendirmek.",
+          "dogru_mu": true,
+          "geri_bildirim": "Doğru. B2 PO grillesi görev gerçekleştirme, etkileşim, lexique, morphosyntaxe ve phonologie gibi ayrı kriterler içerir; genel izlenim tek başına puanlama temeli olmamalıdır.",
+          "sonuc": "Kriterleri ayrı tutmak daha izlenebilir ve grille ile uyumlu bir değerlendirme sağlar."
+        },
+        {
+          "id": "b",
+          "metin": "Adayın genel akıcılığı iyiyse bütün kriterlerde aynı performans düzeyini işaretlemek.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. Akıcılık önemli olsa da lexique, morphosyntaxe ve phonologie ayrı kanıtlarla değerlendirilmelidir.",
+          "sonuc": "Genel izlenimle tüm satırları aynılaştırmak halo etkisi riskini artırır."
+        },
+        {
+          "id": "c",
+          "metin": "Sadece monologue suivi bölümünü dikkate almak; interaction bölümü tamamlayıcıdır.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. B2 PO grillesinde monologue suivi ve interaction ayrı görev boyutlarıdır.",
+          "sonuc": "Interaction boyutunu yok saymak puanın eksik dayanakla verilmesine yol açar."
+        }
+      ],
+      "ogrenme_hedefi": "B2 production orale değerlendirmesinde kriterleri birbirinden bağımsız ve grille temelli okumak.",
+      "kaynak_chunk_indeksleri": ["B2_Grille_PO_pdf_par0", "B2_stagiaire_pdf_par35"]
+    },
+    {
+      "pool_id": "seed-tr-double-correction-confidentiality",
+      "validation_status": "generated_pending_expert",
+      "senaryo_basligi": "Double correction sırasında kopya yönetimi",
+      "durum_aciklamasi": "İki correcteur, production écrite copies üzerinde çalışıyor. Süreci hızlandırmak için copies fotokopilerinin alınması öneriliyor. Bir stagiaire, fotokopileri daha sonra eğitim materyali olarak saklamayı teklif ediyor.",
+      "soru": "Sınav merkezi açısından doğru uygulama hangisidir?",
+      "secenekler": [
+        {
+          "id": "a",
+          "metin": "Fotokopi alınmışsa bile bu kopyaları gizli sınav materyali saymak; merkez dışına çıkarmamak, saklamamak ve eğitim amacıyla kullanmamak.",
+          "dogru_mu": true,
+          "geri_bildirim": "Doğru. Kaynak, fotokopilerin de orijinal copies gibi gizli materyal olduğunu ve merkez dışına çıkarılmaması, saklanmaması, eğitim amacıyla kullanılmaması gerektiğini belirtir.",
+          "sonuc": "Gizlilik ve sınav güvenliği korunur."
+        },
+        {
+          "id": "b",
+          "metin": "Fotokopileri anonimleştirip stagiaire eğitim dosyasında saklamak.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. Kaynak, fotokopilerin eğitim amaçlı kullanılmaması gerektiğini açıkça vurgular.",
+          "sonuc": "Anonimleştirme önerisi gizlilik kuralını tek başına ortadan kaldırmaz."
+        },
+        {
+          "id": "c",
+          "metin": "Double correction varsa fotokopi almak zorunludur; aksi halde değerlendirme geçersizdir.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. Kaynak fotokopinin double évaluation için kolaylaştırıcı olabileceğini, zorunlu olmadığını belirtir.",
+          "sonuc": "Zorunluluk uydurmak prosedürü yanlış temsil eder."
+        }
+      ],
+      "ogrenme_hedefi": "Double correction sürecinde copies ve fotokopilerin gizlilik statüsünü doğru uygulamak.",
+      "kaynak_chunk_indeksleri": ["manuel-exacor_pdf_par20"]
+    },
+    {
+      "pool_id": "seed-tr-a1-pe-signature",
+      "validation_status": "generated_pending_expert",
+      "senaryo_basligi": "Production écrite imza ve anonimlik kararı",
+      "durum_aciklamasi": "A1 production écrite kopyasında aday kısa bir kişisel mesaj yazmış fakat adını imza olarak eklememiştir. Bir correcteur, imza olmadığı için puan kırmayı düşünür.",
+      "soru": "Bu durumda en doğru değerlendirme kararı hangisidir?",
+      "secenekler": [
+        {
+          "id": "a",
+          "metin": "İmza yokluğunu otomatik hata saymamak; bağlam ve sınav anonimliği kuralını dikkate alarak üretimi dilsel ve görev kriterleriyle değerlendirmek.",
+          "dogru_mu": true,
+          "geri_bildirim": "Doğru. Kaynak, adayın üretimini imzalayıp imzalamamakta serbest olabileceğini ve imza yokluğunun sınav anonimliğiyle açıklanabileceğini belirtir.",
+          "sonuc": "Puanlama, imza yokluğu yerine görevin ve dilsel repertuarın kanıtlarına dayanır."
+        },
+        {
+          "id": "b",
+          "metin": "İmza yoksa production écrite geçersiz sayılmalıdır.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. Kaynak imza yokluğunun cezalandırılmaması gerektiğini açıklar.",
+          "sonuc": "Geçersizlik kararı kaynakla desteklenmez."
+        },
+        {
+          "id": "c",
+          "metin": "İmza yoksa sadece lexique puanı düşürülür.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. İmza yokluğu lexical repertuar kanıtı değildir; lexique ayrı değerlendirilmelidir.",
+          "sonuc": "Kriter dışı bir unsurla dil puanı düşürülmüş olur."
+        }
+      ],
+      "ogrenme_hedefi": "Production écrite değerlendirmesinde imza/anonymat durumunu kriter dışı cezaya dönüştürmemek.",
+      "kaynak_chunk_indeksleri": ["PE_A1_pdf_par3"]
+    },
+    {
+      "pool_id": "seed-tr-b2-po-phonology",
+      "validation_status": "generated_pending_expert",
+      "senaryo_basligi": "B2 phonologie ve anlaşılırlık kararı",
+      "durum_aciklamasi": "B2 oral sınavında aday birkaç telaffuz hatası yapıyor; ancak mesaj genel olarak açık, uzun ifadelerde de sınavcı adayı anlamak için özel çaba göstermiyor.",
+      "soru": "Phonologie kriteri için en uygun muhakeme hangisidir?",
+      "secenekler": [
+        {
+          "id": "a",
+          "metin": "Ara sıra telaffuz hatasını tek başına belirleyici yapmamak; mesajın anlaşılmasını etkileyip etkilemediğine ve sınavcının anlama çabasına bakmak.",
+          "dogru_mu": true,
+          "geri_bildirim": "Doğru. Kaynak, B2 düzeyinde noktasal telaffuz hatalarının mesajın anlaşılmasını etkileyip etkilemediğine ve sınavcının çaba gerektirip gerektirmediğine bakılacağını belirtir.",
+          "sonuc": "Phonologie puanı, hata sayımından çok anlaşılırlık kanıtına dayanır."
+        },
+        {
+          "id": "b",
+          "metin": "Her telaffuz hatası için otomatik puan kesmek.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. Kaynak noktasal hataları, mesajın anlaşılmasına etkisi bakımından ele alır.",
+          "sonuc": "Mekanik hata sayımı kriterin niyetini zayıflatır."
+        },
+        {
+          "id": "c",
+          "metin": "Phonologie kriterini sadece native-like aksanla karşılaştırmak.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. Kaynak, native-like aksan değil açıklık ve anlaşılırlık üzerinde durur.",
+          "sonuc": "Beklenti düzeyi yanlış yükseltilmiş olur."
+        }
+      ],
+      "ogrenme_hedefi": "B2 phonologie değerlendirmesinde telaffuz hatalarını anlaşılırlık ve sınavcı çabası üzerinden tartmak.",
+      "kaynak_chunk_indeksleri": ["PO_B2_pdf_par5"]
+    },
+    {
+      "pool_id": "seed-tr-b2-monologue-organization",
+      "validation_status": "generated_pending_expert",
+      "senaryo_basligi": "B2 monologue suivi organizasyon ve nuance",
+      "durum_aciklamasi": "B2 production orale adayının sunumu konuya değiniyor, fakat fikirler arasındaki ilişkiler zayıf; concession ve connecteurs logiques neredeyse yok. Sınavcı, sadece kelime zenginliği iyi diye görev gerçekleştirmeyi yüksek puanlamak istiyor.",
+      "soru": "Görev gerçekleştirme açısından doğru değerlendirme yaklaşımı hangisidir?",
+      "secenekler": [
+        {
+          "id": "a",
+          "metin": "Adayın problematik kurma, argümanları örneklerle geliştirme, fikirleri mantıklı düzenleme ve nuance yapma kanıtlarını birlikte incelemek.",
+          "dogru_mu": true,
+          "geri_bildirim": "Doğru. Kaynak, B2 monologue için problematik çıkarma, bakış açısını argüman ve örneklerle sunma, mantıklı organizasyon ve nuance/connecteurs kullanımını vurgular.",
+          "sonuc": "Lexique iyi olsa bile görev gerçekleştirme kendi kanıtlarıyla değerlendirilir."
+        },
+        {
+          "id": "b",
+          "metin": "Lexique güçlü olduğu için monologue suivi görev puanını otomatik yükseltmek.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. Lexique ayrı bir kriterdir; görev gerçekleştirme organizasyon ve argümantasyon kanıtları da gerektirir.",
+          "sonuc": "Kriterler karıştırılır ve halo etkisi oluşur."
+        },
+        {
+          "id": "c",
+          "metin": "Connecteurs kullanılmadığında tüm oral performansı non répondu saymak.",
+          "dogru_mu": false,
+          "geri_bildirim": "Yanlış. Connecteurs ve nuance görev gerçekleştirme kanıtlarıdır; tek başına non répondu kararı doğurmaz.",
+          "sonuc": "Aşırı cezalandırma yapılmış olur."
+        }
+      ],
+      "ogrenme_hedefi": "B2 monologue suivi görevini lexique ile karıştırmadan argümantasyon, organizasyon ve nuance kanıtlarıyla değerlendirmek.",
+      "kaynak_chunk_indeksleri": ["PO_B2_pdf_par1", "PO_B2_pdf_par2"]
+    }
+  ],
+  "fr": []
+}

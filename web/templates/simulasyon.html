@@ -1,34 +1,65 @@
 {% extends "base.html" %}
-{% block title %}İnteraktif Simülasyon · DELF/DALF{% endblock %}
-{% block heading %}İnteraktif Simülasyon{% endblock %}
-{% block subheading %}Gerçekçi değerlendirme karar senaryolarıyla pratik yapın{% endblock %}
+{% block title %}Simulation interactive · DELF/DALF{% endblock %}
+{% block heading %}Simulation interactive{% endblock %}
+{% block subheading %}Entraînez-vous avec des scénarios réalistes de décision évaluative{% endblock %}
 
 {% block content %}
 <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-card flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
   <div>
-    <h2 class="text-sm font-semibold text-slate-800">Yeni bir karar senaryosu üretin</h2>
+    <h2 class="text-sm font-semibold text-slate-800">Lancer une session de 5 questions</h2>
     <p class="mt-1 text-[13px] text-slate-500 max-w-xl">
-      Atipik kopya, puan uyuşmazlığı veya bant sınırı gibi kritik durumlarda kararınızı test edin.
-      Bir seçenek seçtiğinizde gerekçeli geri bildirim alırsınız.
+      {% if custom_summary %}
+      Cette session utilisera votre corpus personnalisé : <span class="font-semibold text-slate-700">{{ custom_summary.topic.label }}</span>.
+      {% else %}
+      Testez vos décisions dans des situations critiques : copie atypique, écart de notation ou frontière de niveau.
+      Après chaque réponse, vous recevez un feedback justifié et un bilan en fin de session.
+      {% endif %}
     </p>
   </div>
   <form>
-    <input type="hidden" name="language" value="tr">
+    <input type="hidden" name="language" value="fr">
     <button type="button"
-            hx-post="/simulasyon" hx-include="closest form" hx-target="#sim-result" hx-swap="innerHTML"
+            hx-post="/simulasyon/start" hx-include="closest form" hx-target="#sim-result" hx-swap="innerHTML"
             hx-on::before-request="document.getElementById('sim-result').innerHTML=document.getElementById('sim-loading').innerHTML"
             class="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-brand-700 transition whitespace-nowrap">
-      🎯 Senaryo Üret
+      🎯 Commencer
     </button>
   </form>
 </div>
 
-<div id="sim-result" class="mt-6"></div>
+<div id="sim-result" class="mt-6">
+  {% if session %}
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-card">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-800">Session en cours</h2>
+          <p class="mt-1 text-[13px] text-slate-500">
+            Vous pouvez reprendre où vous vous êtes arrêté ou démarrer une nouvelle session.
+          </p>
+        </div>
+        <form class="flex flex-wrap gap-2">
+          <input type="hidden" name="language" value="{{ session.language }}">
+          <button type="button"
+                  hx-post="/simulasyon/current" hx-target="#sim-result" hx-swap="innerHTML"
+                  class="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 transition">
+            Continuer
+          </button>
+          <button type="button"
+                  hx-post="/simulasyon/reset" hx-include="closest form" hx-target="#sim-result" hx-swap="innerHTML"
+                  hx-on::before-request="document.getElementById('sim-result').innerHTML=document.getElementById('sim-loading').innerHTML"
+                  class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:border-brand-200 transition">
+            Nouvelle session
+          </button>
+        </form>
+      </div>
+    </div>
+  {% endif %}
+</div>
 
 <template id="sim-loading">
   <div class="flex items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white p-10 text-slate-500">
     <span class="h-5 w-5 rounded-full border-2 border-brand-200 border-t-brand-600 animate-spin"></span>
-    <span class="text-sm">Senaryo üretiliyor… {% if mock_mode %}(MOCK){% else %}(birkaç saniye){% endif %}</span>
+    <span class="text-sm">Préparation de la première question… {% if mock_mode %}(MOCK){% else %}(instantané si le cache est prêt){% endif %}</span>
   </div>
 </template>
 {% endblock %}

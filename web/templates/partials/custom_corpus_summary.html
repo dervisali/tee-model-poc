@@ -1,0 +1,60 @@
+<div class="rounded-xl border border-emerald-200 bg-emerald-50 p-5">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h2 class="text-base font-semibold text-emerald-950">Corpus prêt</h2>
+      <p class="mt-1 text-sm text-emerald-800">
+        Sujet détecté : <span class="font-semibold">{{ summary.topic.label }}</span>
+      </p>
+      <p class="mt-1 text-xs text-emerald-700">
+        Statut : {{ summary.topic.status }} · {{ summary.parent_count }} fragments sources ·
+        {{ summary.vector_index.vector_count }} vecteurs
+      </p>
+    </div>
+    <span class="rounded-full bg-white px-3 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+      Session courante
+    </span>
+  </div>
+
+  {% if summary.vector_index %}
+  <div class="mt-4 rounded-lg bg-white px-3 py-2 text-xs text-emerald-800 ring-1 ring-emerald-100">
+    Index vectoriel : {{ summary.vector_index.backend }} / {{ summary.vector_index.collection }}
+    · Model: {{ summary.vector_index.embedding_model }}
+    · Dimension : {{ summary.vector_index.embedding_dimension }}
+  </div>
+  {% endif %}
+
+  <div class="mt-4 grid gap-2 md:grid-cols-2">
+    {% for doc in summary.documents %}
+    <div class="rounded-lg bg-white px-3 py-2 text-sm ring-1 ring-emerald-100">
+      <div class="font-semibold text-slate-800">{{ doc.filename }}</div>
+      <div class="text-xs text-slate-500">{{ doc.char_count }} caractères · {{ doc.page_count }} pages/diapositives</div>
+    </div>
+    {% endfor %}
+  </div>
+
+  {% if summary.document_relationships %}
+  <div class="mt-4 rounded-lg bg-white p-3 ring-1 ring-emerald-100">
+    <div class="text-xs font-semibold uppercase tracking-wide text-emerald-700">Relations entre documents</div>
+    <div class="mt-2 space-y-2">
+      {% for rel in summary.document_relationships[:4] %}
+      <div class="text-xs text-slate-700">
+        <span class="font-semibold">{{ rel.source_filename }}</span>
+        <span class="text-slate-400">→</span>
+        <span class="font-semibold">{{ rel.target_filename }}</span>
+        <span class="ml-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700 ring-1 ring-emerald-100">{{ rel.relation_type }}</span>
+        <div class="mt-1 text-slate-500">Concepts communs : {{ rel.shared_keywords|join(", ") }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  {% if summary.skipped %}
+  <div class="mt-4 rounded-lg bg-amber-50 p-3 text-xs text-amber-800 ring-1 ring-amber-200">
+    <div class="font-semibold">Fichiers ignorés</div>
+    {% for item in summary.skipped %}
+      <div>{{ item.filename }} — {{ item.reason }}</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

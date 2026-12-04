@@ -60,13 +60,26 @@
         this.querySelector('.sim-badge').classList.add('!bg-rose-500','!text-white');
       }
       const fb = document.getElementById('sim-feedback');
-      fb.innerHTML =
-        '<div class="rounded-xl p-3.5 ' + (correct ? 'bg-emerald-50 border border-emerald-200' : 'bg-rose-50 border border-rose-200') + '">' +
-        '<p class="text-[13px] font-semibold ' + (correct ? 'text-emerald-800' : 'text-rose-800') + '">' +
-        (correct ? '✓ Doğru' : '✗ Yanlış') + '</p>' +
-        '<p class="mt-1 text-[13px] text-slate-700">' + this.dataset.feedback + '</p>' +
-        '<p class="mt-1.5 text-[12px] text-slate-500"><span class="font-semibold">Sonuç:</span> ' + this.dataset.sonuc + '</p>' +
-        '</div>';
+      const panel = document.createElement('div');
+      panel.className = 'rounded-xl p-3.5 ' + (correct ? 'bg-emerald-50 border border-emerald-200' : 'bg-rose-50 border border-rose-200');
+
+      const title = document.createElement('p');
+      title.className = 'text-[13px] font-semibold ' + (correct ? 'text-emerald-800' : 'text-rose-800');
+      title.textContent = correct ? '✓ Doğru' : '✗ Yanlış';
+
+      const feedback = document.createElement('p');
+      feedback.className = 'mt-1 text-[13px] text-slate-700';
+      feedback.textContent = this.dataset.feedback || '';
+
+      const result = document.createElement('p');
+      result.className = 'mt-1.5 text-[12px] text-slate-500';
+      const label = document.createElement('span');
+      label.className = 'font-semibold';
+      label.textContent = 'Sonuç: ';
+      result.append(label, document.createTextNode(this.dataset.sonuc || ''));
+
+      panel.append(title, feedback, result);
+      fb.replaceChildren(panel);
       fb.classList.remove('hidden');
       const obj = document.getElementById('sim-objective');
       if(obj) obj.classList.remove('hidden');
