@@ -9,6 +9,7 @@ layer, one deployable service). Run:
 from __future__ import annotations
 
 import html
+import hashlib
 import json
 import logging
 import re
@@ -25,6 +26,9 @@ from pathlib import Path
 from markupsafe import Markup
 
 REPO = Path(__file__).resolve().parent.parent
+STATIC_VERSION = hashlib.sha256(b"".join(
+    (REPO / "web" / "static" / name).read_bytes() for name in ("app.css", "tailwind.css")
+)).hexdigest()[:12]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
@@ -122,6 +126,7 @@ def base_ctx(request: Request, active: str) -> dict:
     return {
         "request": request,
         "active": active,
+        "static_version": STATIC_VERSION,
         "mock_mode": settings.MOCK_MODE,
         "model": settings.GENERATION_MODEL,
         "approved_drive_enabled": settings.ENABLE_APPROVED_DRIVE_CORPUS,

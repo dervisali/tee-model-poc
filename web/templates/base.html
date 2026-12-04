@@ -7,11 +7,11 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 
 
-  <link rel="stylesheet" href="/static/tailwind.css">
+  <link rel="stylesheet" href="/static/tailwind.css?v={{ static_version }}">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://unpkg.com/htmx.org@1.9.12"></script>
-  <link rel="stylesheet" href="/static/app.css" />
+  <link rel="stylesheet" href="/static/app.css?v={{ static_version }}" />
 </head>
 <body class="h-full bg-slate-50 text-slate-800 font-sans antialiased">
   {% set nav = [
