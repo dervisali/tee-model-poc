@@ -297,3 +297,30 @@ def test_generate_custom_simulation_steers_query_to_focus_topic(monkeypatch):
     monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
     custom_corpus.generate_custom_simulation("ws", focus_topics=["Distinguer FOS et FLE", "  "])
     assert "Distinguer FOS et FLE" in queries[0]
+
+
+def test_question_styles_mix_difficulty_and_types():
+    from src.custom_corpus import QUESTION_STYLES, question_style
+
+    first_ten = [question_style(i) for i in range(10)]
+    assert {d for d, _ in first_ten} == {"basic", "intermediate", "advanced"}
+    assert len({s for _, s in first_ten}) == len(QUESTION_STYLES)
+    assert question_style(0) == question_style(len(QUESTION_STYLES))   # cycles
+    assert question_style(-3) == question_style(0)                      # never indexes out of range
+
+
+def test_generate_custom_simulation_reports_difficulty(monkeypatch):
+    from src import custom_corpus
+
+    monkeypatch.setattr(custom_corpus, "_load_index", lambda *a, **k: {"topic": {"label": "FOS", "status": "ok"}})
+    monkeypatch.setattr(custom_corpus, "retrieve_custom_context", lambda *a, **k: [])
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", False)
+    seen = {}
+
+    def fake_llm(**kw):
+        seen["prompt"] = kw["prompt"]
+        return '{"soru": "q", "secenekler": [], "kaynak_referanslari": []}'
+
+    monkeypatch.setattr(custom_corpus, "llm_generate", fake_llm)
+    result = custom_corpus.generate_custom_simulation("ws", previous_questions=[{}, {}])
+    assert result["difficulty"] == "basic" and "Difficulty: basic" in seen["prompt"]

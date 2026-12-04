@@ -778,3 +778,22 @@ def test_remedial_first_question_accepts_no_prior_question_history(monkeypatch):
     assert result == {"hata": "expected-test-result"}
     assert calls[0]["previous_questions"] == []
     assert calls[0]["focus_topics"] == ["Vocabulary"]
+
+
+def test_difficulty_label_is_rendered_and_unknown_values_are_dropped(monkeypatch):
+    import src.custom_corpus as cc  # noqa: F401
+
+    q = web_main._custom_sim_to_session_question({"soru": "q", "difficulty": "advanced", "secenekler": []})
+    assert q["difficulty"] == "advanced"
+    assert web_main._custom_sim_to_session_question({"soru": "q", "difficulty": "<script>"})["difficulty"] is None
+
+    scenario = _scenario(3)
+    scenario["difficulty"] = "advanced"
+    scenario["_confidence_status"] = "custom_corpus"
+    _reset_sim_cache()
+    monkeypatch.setattr(web_main, "_get_or_generate_simulation", lambda *a, **k: scenario)
+    monkeypatch.setattr(web_main, "_maybe_ensure_sim_prefetch", lambda *a, **k: None)
+    client = TestClient(app)
+    html = client.post("/simulasyon/start", data={"language": "fr"}).text
+    assert "Niveau avancé" in html
+    _reset_sim_cache()

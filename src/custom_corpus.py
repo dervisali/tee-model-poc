@@ -914,6 +914,22 @@ def retrieve_custom_context(
     return hits
 
 
+# (difficulty, question style) cycled by position in the session so a long session mixes
+# easy/hard and different question types instead of ten similar scenarios.
+QUESTION_STYLES: tuple[tuple[str, str], ...] = (
+    ("intermediate", "a concrete decision scenario where the learner picks the next action"),
+    ("advanced", "an ambiguous case with an exception or tension between two passages, where several options look plausible"),
+    ("basic", "a recall-and-distinguish question on a definition or terminology found in the text"),
+    ("intermediate", "spot the mistake in a described practice and choose the correct correction"),
+    ("advanced", "compare two documented practices or documents and choose the most compliant one"),
+)
+
+
+def question_style(position: int) -> tuple[str, str]:
+    """Difficulty and style for the question at 0-based session position."""
+    return QUESTION_STYLES[max(0, position) % len(QUESTION_STYLES)]
+
+
 def spread_hits(hits: list[dict], used_ids: set[str], used_files: set[str], k: int) -> list[dict]:
     """Pick k hits spread across documents, favouring passages/documents not yet used.
 
@@ -1218,7 +1234,11 @@ def generate_custom_simulation(
         f"DOCUMENT RELATIONSHIP MAP:\n{_relationship_text(index)}\n\n"
         f"CUSTOM CORPUS CONTEXT:\n{context}"
     )
-    extra = ""
+    difficulty, style = question_style(len(previous_questions or []))
+    extra = (
+        f"\nQuestion style: {style}. Difficulty: {difficulty}. "
+        "Keep every option plausible and grounded in the context."
+    )
     if focus_topics:
         extra += (
             "\nThis is a remedial round: the learner answered earlier questions on this area incorrectly. "
@@ -1245,6 +1265,7 @@ def generate_custom_simulation(
     except json.JSONDecodeError as exc:
         return {"hata": str(exc), "ham_cikti": raw}
     result["topic_status"] = index["topic"]["status"]
+    result["difficulty"] = difficulty
     _normalize_material_sources(result, source_ids)
     _normalize_simulation_answer(result)
     return result

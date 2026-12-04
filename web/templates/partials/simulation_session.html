@@ -23,7 +23,7 @@
 <div id="sim-session" class="rise overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-card">
   <header class="bg-brand-800 px-6 py-6 text-white sm:px-8">
     <div class="flex flex-wrap items-center justify-between gap-3 text-xs font-medium">
-      <div class="flex flex-wrap items-center gap-2"><span class="rounded-full border border-white/25 px-3 py-1.5">{{ copy.question }} {{ current_no }}/{{ total }}</span>{% if d._confidence_status == 'custom_corpus' %}<span class="text-brand-100">{{ copy.corpus }}</span>{% endif %}</div>
+      <div class="flex flex-wrap items-center gap-2"><span class="rounded-full border border-white/25 px-3 py-1.5">{{ copy.question }} {{ current_no }}/{{ total }}</span>{% if d._confidence_status == 'custom_corpus' %}<span class="text-brand-100">{{ copy.corpus }}</span>{% endif %}{% if d.difficulty %}<span class="text-brand-100">· {{ {'basic': ('Niveau de base' if session.language == 'fr' else 'Temel'), 'intermediate': ('Niveau intermédiaire' if session.language == 'fr' else 'Orta'), 'advanced': ('Niveau avancé' if session.language == 'fr' else 'İleri')}[d.difficulty] }}</span>{% endif %}</div>
       <span class="text-brand-100">{% if answered_count %}{{ score }}/{{ answered_count }} {{ copy.correct }}{% else %}{{ copy.empty }}{% endif %}</span>
     </div>
     <h2 class="mt-4 max-w-3xl text-xl font-semibold leading-snug sm:text-2xl">{{ d.senaryo_basligi }}</h2>

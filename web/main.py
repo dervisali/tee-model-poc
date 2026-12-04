@@ -892,6 +892,7 @@ def _custom_sim_to_session_question(material: dict) -> dict:
         "ogrenme_hedefi": material.get("ogrenme_hedefi") or "",
         "kaynak_chunk_indeksleri": list(material.get("kaynak_referanslari") or []),
         "_confidence_status": "custom_corpus",
+        "difficulty": material.get("difficulty") if material.get("difficulty") in {"basic", "intermediate", "advanced"} else None,
         "validation_status": material.get("topic_status", "generated_pending_expert"),
     }
 
