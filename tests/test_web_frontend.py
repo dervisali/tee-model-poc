@@ -711,3 +711,60 @@ def test_ensure_sim_prefetch_does_not_deadlock_on_instantly_finished_future(monk
     t.start()
     assert done.wait(5), "deadlock: callback ran while _SIM_LOCK was held"
     _reset_sim_cache()
+
+
+def _finished_custom_session(sid_client, wrong=True):
+    """Create a completed custom-corpus session with one wrong answer; returns its sid."""
+    import time as _t
+
+    sid = "weaksid"
+    q = _scenario(1)
+    session = web_main._new_sim_session("fr", q, source="custom_corpus", custom_workspace_id="ws-weak", question_count=5)
+    session["answers"] = [
+        {"correct": not (wrong and i == 0), "title": f"T{i}", "learning_objective": f"Objectif {i}",
+         "question_index": i}
+        for i in range(5)
+    ]
+    session["completed_at"] = _t.time()
+    web_main.SIM_SESSIONS[sid] = session
+    sid_client.cookies.set("sid", sid)
+    return sid
+
+
+def test_practice_weak_starts_session_focused_on_wrong_topics(monkeypatch):
+    seen = {}
+
+    def fake(workspace_id, *, language, audience="apprenants", previous_questions=None, focus_topics=None):
+        seen["topics"] = focus_topics
+        return _scenario(7)
+
+    monkeypatch.setattr(web_main, "_custom_simulation_question", fake)
+    monkeypatch.setattr(web_main, "_maybe_ensure_sim_prefetch", lambda *a, **k: None)
+    client = TestClient(app)
+    sid = _finished_custom_session(client)
+    r = client.post("/simulasyon/practice-weak", data={"question_count": "5"})
+    assert r.status_code == 200
+    assert seen["topics"] == ["Objectif 0"]
+    session = web_main.SIM_SESSIONS[sid]
+    assert session["focus_topics"] == ["Objectif 0"] and session["answers"] == []
+    web_main.SIM_SESSIONS.pop(sid, None)
+
+
+def test_practice_weak_rejected_without_weak_topics_or_with_bad_count():
+    client = TestClient(app)
+    sid = _finished_custom_session(client, wrong=False)
+    assert client.post("/simulasyon/practice-weak", data={"question_count": "5"}).status_code == 409
+    assert client.post("/simulasyon/practice-weak", data={"question_count": "7"}).status_code == 422
+    web_main.SIM_SESSIONS.pop(sid, None)
+    fresh = TestClient(app)
+    assert fresh.post("/simulasyon/practice-weak", data={"question_count": "5"}).status_code == 409
+
+
+def test_summary_shows_practice_button_only_for_custom_sessions_with_weak_topics():
+    client = TestClient(app)
+    sid = _finished_custom_session(client)
+    html = client.post("/simulasyon/current").text
+    assert "/simulasyon/practice-weak" in html
+    web_main.SIM_SESSIONS[sid]["source"] = "official"
+    assert "/simulasyon/practice-weak" not in client.post("/simulasyon/current").text
+    web_main.SIM_SESSIONS.pop(sid, None)

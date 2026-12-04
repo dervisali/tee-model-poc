@@ -825,19 +825,21 @@ def _custom_simulation_question(
     language: str,
     audience: str = "apprenants",
     previous_questions: list[dict] | None = None,
+    focus_topics: list[str] | None = None,
 ) -> dict:
     from src.custom_corpus import generate_custom_material, generate_custom_simulation, get_custom_source_evidence, pop_ready_prefetched_material
 
-    material = None if previous_questions else pop_ready_prefetched_material(
+    material = None if (previous_questions or focus_topics) else pop_ready_prefetched_material(
         workspace_id,
         material_type="simulation",
         language=_lang(language),
         audience=audience,
         wait_s=CUSTOM_MATERIAL_PREFETCH_WAIT_S,
     )
-    if previous_questions:
+    if previous_questions or focus_topics:
         material = generate_custom_simulation(
             workspace_id, language=_lang(language), audience=audience,
+            focus_topics=focus_topics,
             previous_questions=[{"title": q.get("senaryo_basligi", ""), "question": q.get("soru", ""),
                                  "sources": list(q.get("kaynak_chunk_indeksleri") or [])}
                                 for q in previous_questions[-15:]],
@@ -957,6 +959,7 @@ def _refill_sim_session(session: dict) -> None:
                 str(session["custom_workspace_id"]),
                 language=session.get("language", "fr"),
                 previous_questions=session.get("questions", []),
+                focus_topics=session.get("focus_topics"),
             )
         else:
             candidate = _get_or_generate_simulation(
@@ -1137,6 +1140,39 @@ def simulasyon_start(request: Request, language: str = Form("fr"), question_coun
     SIM_SESSIONS[sid] = session
     resp = _render_sim_session(request, session)
     return _set_sid_cookie(resp, sid, request)
+
+
+@app.post("/simulasyon/practice-weak", response_class=HTMLResponse)
+def simulasyon_practice_weak(request: Request, question_count: int = Form(SIM_SESSION_SIZE)) -> HTMLResponse:
+    """Start a remedial session targeting the topics the learner just got wrong."""
+    if question_count not in SIM_SESSION_LENGTHS:
+        return HTMLResponse("Choisissez une session de 5, 10 ou 15 questions.", status_code=422)
+    sid = _sid(request)
+    previous = SIM_SESSIONS.get(sid)
+    # Topics come from the server-side session, never from the request body.
+    topics = _sim_weak_topics(previous) if previous and _is_sim_complete(previous) else []
+    workspace_id = previous.get("custom_workspace_id") if previous else None
+    if not topics or previous.get("source") != "custom_corpus" or not workspace_id:
+        return TEMPLATES.TemplateResponse(
+            request, "partials/gen_error.html",
+            {"request": request, "error": "Aucun point faible à retravailler pour cette session."},
+            status_code=409,
+        )
+    lang = previous.get("language", "fr")
+    data = _custom_simulation_question(str(workspace_id), language=lang, focus_topics=topics)
+    if "hata" in data:
+        return TEMPLATES.TemplateResponse(
+            request, "partials/gen_error.html",
+            {"request": request, "error": data.get("hata", "Bilinmeyen hata")},
+        )
+    session = _new_sim_session(
+        lang, data, source="custom_corpus", custom_workspace_id=str(workspace_id),
+        question_count=question_count,
+    )
+    session["focus_topics"] = topics
+    _evict_sim_sessions()
+    SIM_SESSIONS[sid] = session
+    return _set_sid_cookie(_render_sim_session(request, session), sid, request)
 
 
 @app.post("/simulasyon/answer", response_class=HTMLResponse)

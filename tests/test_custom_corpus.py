@@ -285,3 +285,15 @@ def test_spread_hits_falls_back_when_everything_was_used():
 
     hits = [_hit("a1", "A"), _hit("a2", "A")]
     assert len(spread_hits(hits, {"a1", "a2"}, {"A"}, 2)) == 2
+
+
+def test_generate_custom_simulation_steers_query_to_focus_topic(monkeypatch):
+    from src import custom_corpus
+
+    queries = []
+    monkeypatch.setattr(custom_corpus, "_load_index", lambda *a, **k: {"topic": {"label": "FOS", "status": "ok"}})
+    monkeypatch.setattr(custom_corpus, "retrieve_custom_context",
+                        lambda ws, q, **k: queries.append(q) or [])
+    monkeypatch.setattr(custom_corpus.settings, "MOCK_MODE", True)
+    custom_corpus.generate_custom_simulation("ws", focus_topics=["Distinguer FOS et FLE", "  "])
+    assert "Distinguer FOS et FLE" in queries[0]
