@@ -669,3 +669,45 @@ def test_job_queue_prunes_finished_and_zero_timeout_returns(monkeypatch):
         job_queue._jobs[jid]["completed_at"] = time.time() - job_queue._FINISHED_TTL_S - 1
     job_queue.submit_job(lambda: 2)
     assert job_queue.get_status(jid)["status"] == "unknown"
+
+
+def test_custom_simulation_evidence_failure_returns_error_not_exception(monkeypatch):
+    import src.custom_corpus as custom_corpus
+
+    material = {"soru": "q", "secenekler": [{"id": "a", "metin": "x", "dogru_mu": True}],
+                "kaynak_referanslari": ["p1"]}
+    monkeypatch.setattr(custom_corpus, "pop_ready_prefetched_material", lambda *a, **k: material)
+
+    def boom(*a, **k):
+        raise RuntimeError("chroma unavailable")
+
+    monkeypatch.setattr(custom_corpus, "get_custom_source_evidence", boom)
+    result = web_main._custom_simulation_question("ws", language="fr")
+    assert "hata" in result
+
+
+def test_ensure_sim_prefetch_does_not_deadlock_on_instantly_finished_future(monkeypatch):
+    """add_done_callback runs synchronously for a finished future; it must not run under _SIM_LOCK."""
+    import threading
+
+    _reset_sim_cache()
+    monkeypatch.setattr(web_main, "_generate_fast_simulation", lambda lang: {"senaryo_basligi": "t"})
+    done = threading.Event()
+
+    def run():
+        # Let the worker finish first so the callback fires inline in add_done_callback.
+        orig = web_main._SIM_EXECUTOR.submit
+
+        def submit(fn, *a):
+            fut = orig(fn, *a)
+            fut.result(timeout=5)
+            return fut
+
+        monkeypatch.setattr(web_main._SIM_EXECUTOR, "submit", submit)
+        web_main._ensure_sim_prefetch("fr")
+        done.set()
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    assert done.wait(5), "deadlock: callback ran while _SIM_LOCK was held"
+    _reset_sim_cache()

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import re
 import sys
 import threading
@@ -681,7 +682,9 @@ def _ensure_sim_prefetch(language: str) -> None:
             return
         future = _SIM_EXECUTOR.submit(_generate_fast_simulation, lang)
         _SIM_FUTURES[lang] = future
-        future.add_done_callback(lambda fut, l=lang: _sim_prefetch_done(l, fut))
+    # Register outside _SIM_LOCK: an already-finished future runs the callback
+    # synchronously in this thread, and the callback takes _SIM_LOCK (non-reentrant).
+    future.add_done_callback(lambda fut, l=lang: _sim_prefetch_done(l, fut))
 
 
 def _maybe_ensure_sim_prefetch(language: str, exclude_signatures: set[str] | None = None) -> None:
@@ -698,6 +701,7 @@ def _get_or_generate_simulation(
 ) -> dict:
     lang = _lang(language)
     cached_result: dict | None = None
+    new_future: Future | None = None
     with _SIM_LOCK:
         _prune_sim_cache(lang)
         bucket = _SIM_CACHE.setdefault(lang, deque())
@@ -719,7 +723,11 @@ def _get_or_generate_simulation(
                 if future is None or future.done():
                     future = _SIM_EXECUTOR.submit(_generate_fast_simulation, lang)
                     _SIM_FUTURES[lang] = future
-                    future.add_done_callback(lambda fut, l=lang: _sim_prefetch_done(l, fut))
+                    new_future = future
+
+    if new_future is not None:
+        # Outside _SIM_LOCK (see _ensure_sim_prefetch).
+        new_future.add_done_callback(lambda fut, l=lang: _sim_prefetch_done(l, fut))
 
     if cached_result is not None:
         _maybe_ensure_sim_prefetch(lang, exclude_signatures)
@@ -843,7 +851,11 @@ def _custom_simulation_question(
     if material.get("hata"):
         return material
     question = _custom_sim_to_session_question(material)
-    evidence = get_custom_source_evidence(workspace_id, question["kaynak_chunk_indeksleri"])
+    try:
+        evidence = get_custom_source_evidence(workspace_id, question["kaynak_chunk_indeksleri"])
+    except Exception:  # noqa: BLE001 - a corpus read failure must not surface as a 500
+        logging.getLogger(__name__).exception("Source evidence lookup failed")
+        evidence = []
     if not evidence:
         return {"hata": "Les passages sources de cette question sont indisponibles. Veuillez réessayer."}
     question["source_documents"] = evidence
