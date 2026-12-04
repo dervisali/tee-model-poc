@@ -6,7 +6,7 @@
 {% block content %}
 <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-card flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
   <div>
-    <h2 class="text-sm font-semibold text-slate-800">Lancer une session de 5 questions</h2>
+    <h2 class="text-sm font-semibold text-slate-800">Choisissez votre session</h2>
     <p class="mt-1 text-[13px] text-slate-500 max-w-xl">
       {% if custom_summary %}
       Cette session utilisera votre corpus personnalisé : <span class="font-semibold text-slate-700">{{ custom_summary.topic.label }}</span>.
@@ -16,9 +16,14 @@
       {% endif %}
     </p>
   </div>
-  <form>
+  <form class="flex flex-wrap items-end gap-3">
     <label class="mr-2 inline-flex items-center gap-2 text-sm text-slate-600">Langue
       <select name="language" class="rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm"><option value="fr">FR</option><option value="tr">TR</option></select>
+    </label>
+    <label class="inline-flex items-center gap-2 text-sm text-slate-600">Questions
+      <select name="question_count" class="rounded-lg border border-slate-200 bg-white px-2 py-2 text-sm">
+        <option value="5">5 · Express</option><option value="10">10 · Approfondissement</option><option value="15">15 · Entraînement complet</option>
+      </select>
     </label>
     <button type="button"
             hx-post="/simulasyon/start" hx-include="closest form" hx-target="#sim-result" hx-swap="innerHTML"
@@ -41,6 +46,7 @@
         </div>
         <form class="flex flex-wrap gap-2">
           <input type="hidden" name="language" value="{{ session.language }}">
+          <input type="hidden" name="question_count" value="{{ session.target_count }}">
           <button type="button"
                   hx-post="/simulasyon/current" hx-target="#sim-result" hx-swap="innerHTML"
                   class="inline-flex items-center gap-2 rounded-xl bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 transition">

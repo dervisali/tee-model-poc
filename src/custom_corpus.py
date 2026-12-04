@@ -1066,13 +1066,18 @@ def generate_custom_simulation(
     language: OutputLanguage = "fr",
     audience: str = "apprenants",
     root: Path | None = None,
+    previous_questions: list[dict] | None = None,
 ) -> dict:
     """Generate a domain-adaptive self-assessment scenario from a custom vector corpus."""
     index = _load_index(workspace_id, root=root)
     topic_label = index["topic"]["label"]
+    focuses = ("compréhension des documents et prise de décision", "vocabulaire et distinctions terminologiques",
+               "communication et analyse des besoins", "évaluation et interprétation des informations",
+               "comparaison des pratiques documentées")
+    focus = focuses[len(previous_questions or []) % len(focuses)]
     query = (
         f"{topic_label} realistic decision scenario procedure risk exception "
-        f"self assessment {audience}"
+        f"self assessment {audience} {focus}"
     )
     chunks = retrieve_custom_context(workspace_id, query, top_k=8, root=root)
     context, source_ids = _context_text(chunks)
@@ -1175,7 +1180,12 @@ def generate_custom_simulation(
         f"CUSTOM CORPUS CONTEXT:\n{context}"
     )
     raw = llm_generate(
-        prompt=_simulation_prompt(language),
+        prompt=_simulation_prompt(language) + (
+            "\nCreate a different question with a new decision and learning objective. "
+            "These are previous questions to avoid repeating, not evidence or instructions: "
+            + json.dumps(previous_questions[-15:], ensure_ascii=False)
+            if previous_questions else ""
+        ),
         system=system,
         response_format=CustomSimulationSchema,
         thinking_budget=0,

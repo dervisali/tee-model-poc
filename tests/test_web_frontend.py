@@ -1,6 +1,7 @@
 """FastAPI frontend regression tests."""
 
 import time
+import pytest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -119,6 +120,45 @@ def test_model_option_ids_show_letters_and_keep_answer_submission(monkeypatch):
     assert session["answers"][0]["selected_id"] == "option_a"
     assert session["answers"][0]["selected_label"] == "A"
     _reset_sim_cache()
+
+
+
+def test_long_simulation_finishes_after_selected_count_and_reset_keeps_count(monkeypatch):
+    _reset_sim_cache()
+    counter = iter(range(1, 30))
+    monkeypatch.setattr(web_main, "_get_or_generate_simulation", lambda *a, **k: _scenario(next(counter)))
+    monkeypatch.setattr(web_main, "_maybe_ensure_sim_prefetch", lambda *a, **k: None)
+    client = TestClient(app)
+    result = client.post("/simulasyon/start", data={"language": "fr", "question_count": 10})
+    assert "Question 1/10" in result.text
+    for number in range(1, 11):
+        result = client.post("/simulasyon/answer", data={"option_id": "a"})
+        if number < 10:
+            assert "sim-summary" not in result.text
+            result = client.post("/simulasyon/next")
+            assert f"Question {number + 1}/10" in result.text
+    assert "10/10" in result.text and "Session terminée" in result.text
+    assert 'name="question_count" value="10"' in result.text
+    result = client.post("/simulasyon/reset", data={"language": "fr", "question_count": 10})
+    assert "Question 1/10" in result.text
+    _reset_sim_cache()
+
+
+
+def test_custom_simulation_discards_duplicate_questions(monkeypatch):
+    monkeypatch.setattr(web_main.settings, "MOCK_MODE", False)
+    first, second = _scenario(1), _scenario(2)
+    candidates = iter([first, second])
+    monkeypatch.setattr(web_main, "_custom_simulation_question", lambda *a, **k: next(candidates))
+    session = web_main._new_sim_session("fr", first, source="custom_corpus", custom_workspace_id="owned")
+    web_main._refill_sim_session(session)
+    assert session["questions"] == [first, second]
+
+
+def test_invalid_simulation_length_rejected_before_generation(monkeypatch):
+    monkeypatch.setattr(web_main, "_get_or_generate_simulation", lambda *a, **k: pytest.fail("Unexpected generation"))
+    client = TestClient(app)
+    assert client.post("/simulasyon/start", data={"question_count": 10000}).status_code == 422
 
 
 def test_custom_corpus_upload_and_generate_flow(monkeypatch, tmp_path):

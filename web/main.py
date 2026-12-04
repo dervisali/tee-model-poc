@@ -43,6 +43,7 @@ STREAM_SEP = "\x1e"
 
 SIM_CACHE_MAX = 3
 SIM_SESSION_SIZE = 5
+SIM_SESSION_LENGTHS = (5, 10, 15)
 SIM_PREFETCH_TTL_S = 900
 SIM_POST_WAIT_S = 45
 CUSTOM_MATERIAL_PREFETCH_WAIT_S = 0.75
@@ -815,17 +816,24 @@ def _custom_simulation_question(
     *,
     language: str,
     audience: str = "apprenants",
+    previous_questions: list[dict] | None = None,
 ) -> dict:
-    from src.custom_corpus import generate_custom_material, get_custom_source_evidence, pop_ready_prefetched_material
+    from src.custom_corpus import generate_custom_material, generate_custom_simulation, get_custom_source_evidence, pop_ready_prefetched_material
 
-    material = pop_ready_prefetched_material(
+    material = None if previous_questions else pop_ready_prefetched_material(
         workspace_id,
         material_type="simulation",
         language=_lang(language),
         audience=audience,
         wait_s=CUSTOM_MATERIAL_PREFETCH_WAIT_S,
     )
-    if material is None:
+    if previous_questions:
+        material = generate_custom_simulation(
+            workspace_id, language=_lang(language), audience=audience,
+            previous_questions=[{"title": q.get("senaryo_basligi", ""), "question": q.get("soru", "")}
+                                for q in previous_questions[-15:]],
+        )
+    elif material is None:
         material = generate_custom_material(
             workspace_id,
             material_type="simulation",
@@ -883,13 +891,14 @@ def _new_sim_session(
     *,
     source: str = "official",
     custom_workspace_id: str | None = None,
+    question_count: int = SIM_SESSION_SIZE,
 ) -> dict:
     return {
         "id": uuid.uuid4().hex[:12],
         "language": _lang(language),
         "source": source,
         "custom_workspace_id": custom_workspace_id,
-        "target_count": SIM_SESSION_SIZE,
+        "target_count": question_count,
         "current_index": 0,
         "questions": [first],
         "answers": [],
@@ -927,12 +936,14 @@ def _refill_sim_session(session: dict) -> None:
         int(session.get("current_index", 0)) + 2,
     )
     signatures = {_scenario_signature(q) for q in session.get("questions", [])}
+    duplicate_attempts = 0
     while len(session.get("questions", [])) < target_ready:
         is_custom = session.get("source") == "custom_corpus" and session.get("custom_workspace_id")
         if is_custom:
             candidate = _custom_simulation_question(
                 str(session["custom_workspace_id"]),
                 language=session.get("language", "fr"),
+                previous_questions=session.get("questions", []),
             )
         else:
             candidate = _get_or_generate_simulation(
@@ -942,7 +953,10 @@ def _refill_sim_session(session: dict) -> None:
         if "hata" in candidate:
             break
         sig = _scenario_signature(candidate)
-        if not is_custom and sig in signatures and len(signatures) >= 1:
+        if sig in signatures and len(signatures) >= 1 and not (is_custom and settings.MOCK_MODE):
+            if is_custom and duplicate_attempts < 2:
+                duplicate_attempts += 1
+                continue
             _maybe_ensure_sim_prefetch(session.get("language", "fr"), signatures)
             break
         session["questions"].append(candidate)
@@ -1076,12 +1090,14 @@ def simulasyon(request: Request) -> HTMLResponse:
 
 
 @app.post("/simulasyon", response_class=HTMLResponse)
-def simulasyon_generate(request: Request, language: str = Form("fr")) -> HTMLResponse:
-    return simulasyon_start(request, language)
+def simulasyon_generate(request: Request, language: str = Form("fr"), question_count: int = Form(SIM_SESSION_SIZE)) -> HTMLResponse:
+    return simulasyon_start(request, language, question_count)
 
 
 @app.post("/simulasyon/start", response_class=HTMLResponse)
-def simulasyon_start(request: Request, language: str = Form("fr")) -> HTMLResponse:
+def simulasyon_start(request: Request, language: str = Form("fr"), question_count: int = Form(SIM_SESSION_SIZE)) -> HTMLResponse:
+    if question_count not in SIM_SESSION_LENGTHS:
+        return HTMLResponse("Choisissez une session de 5, 10 ou 15 questions.", status_code=422)
     sid = _sid(request)
     lang = _lang(language)
     custom_summary = _custom_corpus_summary_for_request(request)
@@ -1102,6 +1118,7 @@ def simulasyon_start(request: Request, language: str = Form("fr")) -> HTMLRespon
         data,
         source="custom_corpus" if custom_workspace_id else "official",
         custom_workspace_id=custom_workspace_id,
+        question_count=question_count,
     )
     _evict_sim_sessions()
     SIM_SESSIONS[sid] = session
@@ -1117,7 +1134,7 @@ def simulasyon_answer(
     sid = _sid(request)
     session = SIM_SESSIONS.get(sid)
     if not session:
-        return simulasyon_start(request, "fr")
+        return simulasyon_start(request, "fr", SIM_SESSION_SIZE)
 
     question = _current_sim_question(session)
     if question is None:
@@ -1165,7 +1182,7 @@ def simulasyon_current(request: Request) -> HTMLResponse:
     sid = _sid(request)
     session = SIM_SESSIONS.get(sid)
     if not session:
-        return simulasyon_start(request, "fr")
+        return simulasyon_start(request, "fr", SIM_SESSION_SIZE)
     return _render_sim_session(request, session)
 
 
@@ -1174,7 +1191,7 @@ def simulasyon_next(request: Request) -> HTMLResponse:
     sid = _sid(request)
     session = SIM_SESSIONS.get(sid)
     if not session:
-        return simulasyon_start(request, "fr")
+        return simulasyon_start(request, "fr", SIM_SESSION_SIZE)
 
     # B1: only advance once the current question has been answered, otherwise
     # /answer (which requires len(answers)==current_index) would drop answers forever.
@@ -1191,10 +1208,10 @@ def simulasyon_next(request: Request) -> HTMLResponse:
 
 
 @app.post("/simulasyon/reset", response_class=HTMLResponse)
-def simulasyon_reset(request: Request, language: str = Form("fr")) -> HTMLResponse:
+def simulasyon_reset(request: Request, language: str = Form("fr"), question_count: int = Form(SIM_SESSION_SIZE)) -> HTMLResponse:
     sid = _sid(request)
     SIM_SESSIONS.pop(sid, None)
-    return simulasyon_start(request, language)
+    return simulasyon_start(request, language, question_count)
 
 
 # --- Uzman Onay Paneli (light governance review) --------------------------
