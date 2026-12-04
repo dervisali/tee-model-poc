@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import re
 import shutil
 import threading
@@ -930,7 +931,7 @@ def question_style(position: int) -> tuple[str, str]:
     return QUESTION_STYLES[max(0, position) % len(QUESTION_STYLES)]
 
 
-def spread_hits(hits: list[dict], used_ids: set[str], used_files: set[str], k: int) -> list[dict]:
+def spread_hits(hits: list[dict], used_ids: set[str], used_files: set[str], k: int, rng=None) -> list[dict]:
     """Pick k hits spread across documents, favouring passages/documents not yet used.
 
     Pure function: deterministic given its input order. Hits already used in the session are
@@ -942,7 +943,10 @@ def spread_hits(hits: list[dict], used_ids: set[str], used_files: set[str], k: i
     groups: dict[str, list[dict]] = {}
     for hit in pool:
         groups.setdefault(hit.get("filename", ""), []).append(hit)
-    order = sorted(groups, key=lambda name: (name in used_files,))  # stable: keeps rank order
+    names = list(groups)
+    if rng is not None:  # per-session variety: shuffle document order before the stable partition
+        rng.shuffle(names)
+    order = sorted(names, key=lambda name: (name in used_files,))  # stable: unused documents first
     picked: list[dict] = []
     while len(picked) < k and any(groups.values()):
         for name in order:
@@ -1105,7 +1109,7 @@ def generate_custom_simulation(
     root: Path | None = None,
     previous_questions: list[dict] | None = None,
     focus_topics: list[str] | None = None,
-    variation: int = 0,
+    variation: int | None = None,
 ) -> dict:
     """Generate a domain-adaptive self-assessment scenario from a custom vector corpus.
 
@@ -1120,20 +1124,22 @@ def generate_custom_simulation(
     if focus_topics:
         focus = focus_topics[len(previous_questions or []) % len(focus_topics)]
     else:
-        focus = focuses[(len(previous_questions or []) + variation) % len(focuses)]
+        focus = focuses[(len(previous_questions or []) + (variation or 0)) % len(focuses)]
     query = (
         f"{topic_label} realistic decision scenario procedure risk exception "
         f"self assessment {audience} {focus}"
     )
     used_ids = {str(sid) for q in (previous_questions or []) for sid in (q.get("sources") or [])}
-    if used_ids:
+    if used_ids or variation is not None:
         # Over-fetch, then spread across documents and away from passages already asked about.
         wide = retrieve_custom_context(workspace_id, query, top_k=40, root=root)
-        try:
-            used_files = {e["filename"] for e in get_custom_source_evidence(workspace_id, sorted(used_ids))}
-        except Exception:  # noqa: BLE001 - spreading is best-effort
-            used_files = set()
-        chunks = spread_hits(wide, used_ids, used_files, 8)
+        used_files: set[str] = set()
+        if used_ids:
+            try:
+                used_files = {e["filename"] for e in get_custom_source_evidence(workspace_id, sorted(used_ids))}
+            except Exception:  # noqa: BLE001 - spreading is best-effort
+                used_files = set()
+        chunks = spread_hits(wide, used_ids, used_files, 8, rng=random.Random() if variation is not None else None)
     else:
         chunks = retrieve_custom_context(workspace_id, query, top_k=8, root=root)
     context, source_ids = _context_text(chunks)
@@ -1235,7 +1241,7 @@ def generate_custom_simulation(
         f"DOCUMENT RELATIONSHIP MAP:\n{_relationship_text(index)}\n\n"
         f"CUSTOM CORPUS CONTEXT:\n{context}"
     )
-    difficulty, style = question_style(len(previous_questions or []) + variation)
+    difficulty, style = question_style(len(previous_questions or []) + (variation or 0))
     extra = (
         f"\nQuestion style: {style}. Difficulty: {difficulty}. "
         "Keep every option plausible and grounded in the context."

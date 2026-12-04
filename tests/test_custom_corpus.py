@@ -336,3 +336,14 @@ def test_variation_changes_retrieval_focus_for_first_question(monkeypatch):
     for v in range(5):
         custom_corpus.generate_custom_simulation("ws", variation=v)
     assert len(set(queries)) == 5
+
+
+def test_spread_hits_shuffle_varies_document_order_but_stays_valid():
+    import random
+    from src.custom_corpus import spread_hits
+
+    hits = [_hit(f"{c}{i}", c) for c in "ABCDEF" for i in range(3)]
+    firsts = {spread_hits(hits, set(), set(), 6, rng=random.Random(s))[0]["filename"] for s in range(30)}
+    assert len(firsts) > 1                                   # different sessions open on different documents
+    picked = spread_hits(hits, set(), set(), 6, rng=random.Random(1))
+    assert len({h["filename"] for h in picked}) == 6         # still one passage per document first
