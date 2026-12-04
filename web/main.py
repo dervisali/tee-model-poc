@@ -838,7 +838,8 @@ def _custom_simulation_question(
     if previous_questions:
         material = generate_custom_simulation(
             workspace_id, language=_lang(language), audience=audience,
-            previous_questions=[{"title": q.get("senaryo_basligi", ""), "question": q.get("soru", "")}
+            previous_questions=[{"title": q.get("senaryo_basligi", ""), "question": q.get("soru", ""),
+                                 "sources": list(q.get("kaynak_chunk_indeksleri") or [])}
                                 for q in previous_questions[-15:]],
         )
     elif material is None:

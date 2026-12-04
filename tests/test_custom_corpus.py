@@ -263,3 +263,25 @@ def test_upload_rejected_while_index_job_active(tmp_path):
     finally:
         with custom_corpus._CUSTOM_LOCK:
             custom_corpus._INDEX_JOBS.pop(ws, None)
+
+
+def _hit(pid, fname):
+    return {"parent_id": pid, "filename": fname}
+
+
+def test_spread_hits_avoids_used_passages_and_spreads_documents():
+    from src.custom_corpus import spread_hits
+
+    hits = [_hit("a1", "A"), _hit("a2", "A"), _hit("a3", "A"), _hit("b1", "B"), _hit("c1", "C"), _hit("c2", "C")]
+    picked = spread_hits(hits, used_ids={"a1"}, used_files={"A"}, k=4)
+    ids = [h["parent_id"] for h in picked]
+    assert "a1" not in ids
+    assert ids[:2] == ["b1", "c1"]            # unused documents first, one passage each
+    assert len(ids) == 4 and len(set(ids)) == 4
+
+
+def test_spread_hits_falls_back_when_everything_was_used():
+    from src.custom_corpus import spread_hits
+
+    hits = [_hit("a1", "A"), _hit("a2", "A")]
+    assert len(spread_hits(hits, {"a1", "a2"}, {"A"}, 2)) == 2
