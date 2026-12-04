@@ -1,0 +1,239 @@
+"""Checkpointed extraction and embedding of files materialized from approved Drive.
+
+No Drive credentials or bearer URLs are stored here. The input inventory and
+download checksums are supplied by the connected Drive import workflow.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+SUPPORTED = {".pdf", ".docx", ".pptx", ".txt", ".md", ".jpg", ".jpeg", ".png"}
+
+
+def atomic_json(path: Path, value) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+def extract_one(record: dict, target: str) -> dict:
+    os.environ["OMP_THREAD_LIMIT"] = "1"
+    path = Path(record["path"])
+    pages, empty_pages, ocr_pages, errors = [], [], [], []
+    try:
+        with path.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        if digest != record["sha256"]:
+            raise ValueError("Downloaded checksum changed before extraction")
+        if path.suffix.lower() == ".pdf":
+            import pypdfium2 as pdfium
+            import pytesseract
+
+            with pdfium.PdfDocument(str(path)) as pdf:
+                for number, page in enumerate(pdf, start=1):
+                    textpage = page.get_textpage()
+                    try:
+                        text = textpage.get_text_range()
+                    finally:
+                        textpage.close()
+                    if len(text.strip()) < 25:
+                        try:
+                            bitmap = page.render(scale=300 / 72)
+                            image = bitmap.to_pil()
+                            text = pytesseract.image_to_string(image, lang="fra+eng+tur", timeout=90)
+                            image.close()
+                            bitmap.close()
+                            ocr_pages.append(number)
+                        except Exception as exc:
+                            errors.append({"page": number, "error": type(exc).__name__})
+                    text = " ".join(text.replace("\x00", " ").split())
+                    if text:
+                        pages.append({"page": number, "text": text})
+                    else:
+                        empty_pages.append(number)
+                    page.close()
+                total_pages = len(pdf)
+        else:
+            from src.document_loaders import load_document
+
+            loaded = load_document(path)
+            total_pages = len(loaded)
+            pages = [{"page": p.page or n, "text": p.text} for n, p in enumerate(loaded, 1) if p.text.strip()]
+        result = {"sha256": record["sha256"], "pages": pages, "page_count": total_pages,
+                  "empty_pages": empty_pages, "ocr_pages": ocr_pages, "page_errors": errors,
+                  "error": None if pages else "No extractable text after OCR"}
+    except Exception as exc:
+        result = {"sha256": record["sha256"], "pages": [], "error": f"{type(exc).__name__}: {exc}"}
+    atomic_json(Path(target), result)
+    return {"sha256": record["sha256"], "pages": len(result["pages"]), "error": result["error"]}
+
+
+def download_records(db: Path) -> list[dict]:
+    if not db.exists():
+        return []
+    with sqlite3.connect(db) as connection:
+        connection.row_factory = sqlite3.Row
+        return [dict(r) for r in connection.execute("SELECT * FROM downloads WHERE error IS NULL")]
+
+
+def extract_loop(args) -> None:
+    cache = args.work_dir / "extracted"
+    cache.mkdir(parents=True, exist_ok=True)
+    scheduled, futures, completed = set(), {}, 0
+    with concurrent.futures.ProcessPoolExecutor(max_workers=args.workers, max_tasks_per_child=8) as pool:
+        while True:
+            records = download_records(args.downloads_db)
+            pending = list({r["sha256"]: r for r in records if r["sha256"] not in scheduled and not (cache / (r["sha256"] + ".json")).exists()}.values())
+            for record in pending[: max(0, args.workers * 2 - len(futures))]:
+                scheduled.add(record["sha256"])
+                future = pool.submit(extract_one, record, str(cache / (record["sha256"] + ".json")))
+                futures[future] = record["sha256"]
+            done = [f for f in futures if f.done()]
+            for future in done:
+                sha = futures.pop(future)
+                try:
+                    result = future.result()
+                except Exception as exc:
+                    result = {"sha256": sha, "pages": [], "error": type(exc).__name__}
+                    atomic_json(cache / (sha + ".json"), result)
+                completed += 1
+                print(json.dumps({"extracted": completed, **result}), flush=True)
+            atomic_json(args.work_dir / "extraction-status.json", {
+                "downloaded_files": len(records), "unique_downloads": len({r["sha256"] for r in records}),
+                "cached_extractions": len(list(cache.glob("*.json"))), "active": len(futures),
+            })
+            if (args.work_dir / "downloads.complete").exists() and not pending and not futures:
+                return
+            if not args.follow and not pending and not futures:
+                return
+            time.sleep(2)
+
+
+def chunks(pages: list[dict], maximum: int = 2400):
+    for page in pages:
+        text = page["text"]
+        start, number = 0, 0
+        while start < len(text):
+            end = min(start + maximum, len(text))
+            if end < len(text):
+                boundary = text.rfind(" ", start + maximum // 2, end)
+                if boundary > start:
+                    end = boundary
+            yield page["page"], number, text[start:end].strip()
+            start, number = end, number + 1
+
+
+def embed_loop(args) -> None:
+    import chromadb
+    from src.embeddings import embed_passages
+    from src.config import settings
+
+    inventory = json.loads(args.inventory.read_text())
+    file_by_id = {f["id"]: f for f in inventory["files"] if Path(f["name"]).suffix.lower() in SUPPORTED}
+    target = args.work_dir / "corpus"
+    target.mkdir(parents=True, exist_ok=True)
+    client = chromadb.PersistentClient(path=str(target / "chroma"))
+    collection = client.get_or_create_collection("custom_children", metadata={
+        "hnsw:space": "cosine", "source_folder_id": inventory["source_folder_id"],
+        "embedding_model": settings.EMBEDDING_MODEL, "embedding_dimension": settings.EMBEDDING_DIMENSION,
+    })
+    ledger_path = args.work_dir / "embedded.json"
+    ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {}
+    cache = args.work_dir / "extracted"
+    while True:
+        records = download_records(args.downloads_db)
+        canonical = {}
+        for r in records:
+            if r["id"] in file_by_id:
+                canonical.setdefault(r["sha256"], r)
+        progress = False
+        for sha, record in canonical.items():
+            if sha in ledger or not (cache / (sha + ".json")).exists():
+                continue
+            parsed = json.loads((cache / (sha + ".json")).read_text())
+            file = file_by_id[record["id"]]
+            if parsed.get("error"):
+                ledger[sha] = {"drive_file_id": file["id"], "error": parsed["error"], "vector_count": 0}
+                atomic_json(ledger_path, ledger)
+                continue
+            parts = list(chunks(parsed["pages"]))
+            for offset in range(0, len(parts), 24):
+                batch = parts[offset:offset + 24]
+                texts = [part[2] for part in batch]
+                embeddings = embed_passages(texts, batch_size=24)
+                collection.upsert(
+                    ids=[f"{sha[:24]}_p{page}_c{part}" for page, part, _ in batch],
+                    embeddings=embeddings, documents=texts,
+                    metadatas=[{"parent_id": f"{sha[:24]}_p{page}_c{part}", "filename": file["name"],
+                                "page": page, "source": "approved_drive", "drive_file_id": file["id"],
+                                "drive_path": file["path"], "source_folder_id": inventory["source_folder_id"]}
+                               for page, part, _ in batch],
+                )
+                time.sleep(0.15)
+            ledger[sha] = {"drive_file_id": file["id"], "vector_count": len(parts),
+                           "page_count": parsed["page_count"],
+                           "char_count": sum(len(p["text"]) for p in parsed["pages"]),
+                           "empty_pages": parsed["empty_pages"], "page_errors": parsed["page_errors"], "error": None}
+            atomic_json(ledger_path, ledger)
+            progress = True
+            print(json.dumps({"embedded_unique_files": len(ledger), "vectors": collection.count(),
+                              "file": file["name"]}), flush=True)
+        atomic_json(args.work_dir / "embedding-status.json", {"processed_unique_files": len(ledger),
+                    "vectors": collection.count(), "errors": sum(bool(v.get("error")) for v in ledger.values())})
+        if (args.work_dir / "extraction.complete").exists() and all(sha in ledger for sha in canonical):
+            break
+        if not args.follow and not progress:
+            break
+        time.sleep(3)
+    records_by_id = {r["id"]: r for r in records}
+    documents, skipped = [], []
+    for file in inventory["files"]:
+        record = records_by_id.get(file["id"])
+        if Path(file["name"]).suffix.lower() not in SUPPORTED:
+            skipped.append({"filename": file["path"], "reason": "Unsupported format", "drive_file_id": file["id"]})
+            continue
+        result = ledger.get(record["sha256"], {}) if record else {}
+        if not record or result.get("error") or not result.get("vector_count"):
+            skipped.append({"filename": file["path"], "reason": result.get("error") or "Download or extraction incomplete", "drive_file_id": file["id"]})
+            continue
+        documents.append({"document_id": file["id"], "filename": file["name"], "drive_path": file["path"],
+                          "drive_file_id": file["id"], "drive_url": file["url"], "sha256": record["sha256"],
+                          "canonical_drive_file_id": result["drive_file_id"], "page_count": result["page_count"],
+                          "char_count": result["char_count"], "empty_pages": result["empty_pages"],
+                          "page_errors": result["page_errors"]})
+    index = {"workspace_id": "approved_drive", "source_folder_id": inventory["source_folder_id"],
+             "source_url": inventory["source_url"], "topic": {"label": "Terminologie militaire et français de spécialité",
+             "status": "approved_drive_import", "keywords": ["militaire", "français", "terminologie"]},
+             "documents": documents, "skipped": skipped, "parents": [], "parent_count": collection.count(),
+             "document_profiles": [], "document_relationships": [], "created_at": int(time.time()),
+             "vector_index": {"backend": "chroma", "collection": "custom_children", "path": str(target / "chroma"),
+                              "embedding_model": settings.EMBEDDING_MODEL, "embedding_dimension": settings.EMBEDDING_DIMENSION,
+                              "vector_count": collection.count()}}
+    atomic_json(target / "index.json", index)
+    print(json.dumps({"finished": True, "documents": len(documents), "skipped": len(skipped), "vectors": collection.count()}), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["extract", "embed"])
+    parser.add_argument("--inventory", type=Path, required=True)
+    parser.add_argument("--downloads-db", type=Path, required=True)
+    parser.add_argument("--work-dir", type=Path, required=True)
+    parser.add_argument("--workers", type=int, default=4)
+    parser.add_argument("--follow", action="store_true")
+    args = parser.parse_args()
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    (extract_loop if args.action == "extract" else embed_loop)(args)
+
+
+if __name__ == "__main__":
+    main()

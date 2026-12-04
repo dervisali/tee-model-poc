@@ -14,7 +14,7 @@ python-dotenv>=1.0
 pandas>=2.0
 
 # Cloud inference stack (Vertex AI Gemini)
-google-genai>=1.0
+google-genai==2.34.0
 google-api-core>=2.19
 
 # Vector store

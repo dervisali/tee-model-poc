@@ -10,7 +10,10 @@
 # döner; uygulama açılır ve net bir "korpus kullanılamıyor" durumu gösterir.
 set -e
 
-python -m src.bootstrap
+python -m src.approved_corpus
+if [ "${ENABLE_APPROVED_DRIVE_CORPUS:-false}" != "true" ]; then
+  python -m src.bootstrap
+fi
 
 if [ "${APP_SERVER:-fastapi}" = "streamlit" ]; then
   exec streamlit run app.py \

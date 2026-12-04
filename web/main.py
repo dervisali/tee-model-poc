@@ -28,7 +28,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from fastapi import FastAPI, File, Form, Request, UploadFile  # noqa: E402
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse  # noqa: E402
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from fastapi.templating import Jinja2Templates  # noqa: E402
 
@@ -122,6 +122,8 @@ def base_ctx(request: Request, active: str) -> dict:
         "active": active,
         "mock_mode": settings.MOCK_MODE,
         "model": settings.GENERATION_MODEL,
+        "approved_drive_enabled": settings.ENABLE_APPROVED_DRIVE_CORPUS,
+        "approved_source_url": "https://drive.google.com/drive/folders/" + settings.APPROVED_DRIVE_FOLDER_ID,
     }
 
 
@@ -177,6 +179,9 @@ def chat(request: Request, message: str = Form(...), language: str = Form("fr"))
     elif custom_state.get("status") in {"queued", "running"}:
         answer = "Le nouveau corpus est encore en cours d’indexation. Veuillez patienter quelques secondes puis réessayer."
         sources = []
+    elif settings.ENABLE_APPROVED_DRIVE_CORPUS:
+        answer = "Le corpus du dossier Drive approuvé n’est pas disponible. Aucune autre source ne sera utilisée."
+        sources = []
     else:
         gen, sources = chat_stream(text, history=list(hist), language=_lang(language), session_id=sid)
         answer = "".join(gen)
@@ -206,6 +211,9 @@ def chat_stream_endpoint(request: Request, message: str = Form(...), language: s
         answer_text = "Le nouveau corpus est encore en cours d’indexation. Veuillez patienter quelques secondes puis réessayer."
         sources = []
         gen = iter([answer_text])
+    elif settings.ENABLE_APPROVED_DRIVE_CORPUS:
+        sources = []
+        gen = iter(["Le corpus du dossier Drive approuvé n’est pas disponible. Aucune autre source ne sera utilisée."])
     else:
         gen, sources = chat_stream(text, history=list(hist), language=_lang(language), session_id=sid)
 
@@ -256,7 +264,7 @@ def ozel_korpus_upload(
     selected = [(f.filename or "upload", f.file) for f in files if f.filename]
     try:
         job = start_custom_index_job(
-            _custom_workspace_id(request),
+            f"web_{sid}",
             selected,
             topic_hint=topic_hint,
         )
@@ -499,8 +507,51 @@ def _generate(request: Request, partial: str, fn, **kwargs) -> HTMLResponse:
         )
 
 
+@app.get("/ozel-korpus/sources")
+def approved_sources() -> JSONResponse:
+    if not settings.ENABLE_APPROVED_DRIVE_CORPUS:
+        return JSONResponse({"error": "Approved Drive corpus mode is disabled."}, status_code=404)
+    from src.approved_corpus import load_index
+
+    try:
+        index = load_index()
+        return JSONResponse({
+            "source_folder_id": index["source_folder_id"],
+            "source_url": index["source_url"],
+            "documents": index["documents"],
+            "skipped": index.get("skipped", []),
+            "vector_count": index["vector_index"]["vector_count"],
+        })
+    except Exception:
+        return JSONResponse({"error": "The approved corpus is unavailable."}, status_code=503)
+
+
 def _custom_workspace_id(request: Request) -> str:
+    if settings.ENABLE_APPROVED_DRIVE_CORPUS:
+        from src.approved_corpus import WORKSPACE_ID
+        from src.custom_corpus import get_custom_index_status
+
+        sid = request.cookies.get("sid")
+        if sid:
+            personal = f"web_{sid}"
+            state = get_custom_index_status(personal)
+            if state.get("status") in {"queued", "running", "complete", "error"}:
+                return personal
+        return WORKSPACE_ID
     return f"web_{_sid(request)}"
+
+
+@app.post("/ozel-korpus/use-default", response_class=HTMLResponse)
+def use_default_corpus(request: Request) -> HTMLResponse:
+    if not settings.ENABLE_APPROVED_DRIVE_CORPUS:
+        return HTMLResponse("Default Drive corpus is disabled.", status_code=404)
+    old_sid = request.cookies.get("sid")
+    if old_sid:
+        HISTORY.pop(old_sid, None)
+        SIM_SESSIONS.pop(old_sid, None)
+    # Start a fresh selection without deleting the uploaded documents.
+    response = RedirectResponse("/ozel-korpus", status_code=303)
+    return _set_sid_cookie(response, uuid.uuid4().hex, request)
 
 
 def _custom_corpus_state_for_request(request: Request) -> dict:
@@ -633,6 +684,8 @@ def _ensure_sim_prefetch(language: str) -> None:
 
 
 def _maybe_ensure_sim_prefetch(language: str, exclude_signatures: set[str] | None = None) -> None:
+    if settings.ENABLE_APPROVED_DRIVE_CORPUS:
+        return
     if _seed_pool_has_candidate(language, exclude_signatures):
         return
     _ensure_sim_prefetch(language)
@@ -711,6 +764,14 @@ def _custom_corpus_pending_response(request: Request) -> HTMLResponse:
     )
 
 
+def _approved_corpus_unavailable(request: Request) -> HTMLResponse:
+    return TEMPLATES.TemplateResponse(
+        request, "partials/gen_error.html",
+        {"request": request, "error": "Le corpus du dossier Drive approuvé n’est pas disponible. Aucune autre source ne sera utilisée."},
+        status_code=503,
+    )
+
+
 def _custom_material_or_none(
     request: Request,
     *,
@@ -722,6 +783,8 @@ def _custom_material_or_none(
     if state.get("status") in {"queued", "running"}:
         return _custom_corpus_pending_response(request)
     if state.get("status") != "complete":
+        if settings.ENABLE_APPROVED_DRIVE_CORPUS:
+            return _approved_corpus_unavailable(request)
         return None
 
     from src.custom_corpus import generate_custom_material
@@ -1011,6 +1074,8 @@ def simulasyon_start(request: Request, language: str = Form("fr")) -> HTMLRespon
     custom_workspace_id = _custom_workspace_id(request) if custom_summary else None
     if custom_workspace_id:
         data = _custom_simulation_question(custom_workspace_id, language=lang)
+    elif settings.ENABLE_APPROVED_DRIVE_CORPUS:
+        return _approved_corpus_unavailable(request)
     else:
         data = _get_or_generate_simulation(lang)
     if "hata" in data:
@@ -1123,6 +1188,8 @@ def onay(request: Request) -> HTMLResponse:
 
 @app.post("/onay/review", response_class=HTMLResponse)
 def onay_review(request: Request, language: str = Form("fr")) -> HTMLResponse:
+    if settings.ENABLE_APPROVED_DRIVE_CORPUS:
+        return _custom_material_or_none(request, material_type="error_cards", language=language)
     from src.generators import generate_error_cards
     return _generate(request, "partials/approval_queue.html", generate_error_cards, language=_lang(language))
 

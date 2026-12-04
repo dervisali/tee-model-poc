@@ -32,7 +32,7 @@ from src.llm import generate as llm_generate
 OutputLanguage = Literal["tr", "fr"]
 MaterialType = Literal["study_guide", "process_map", "error_cards", "glossary", "simulation"]
 
-CUSTOM_CORPUS_ROOT = settings.BASE_DIR / ".custom_corpora"
+CUSTOM_CORPUS_ROOT = settings.CUSTOM_CORPUS_ROOT
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024
 MAX_UPLOAD_BATCH_BYTES = 50 * 1024 * 1024
 MAX_CONTEXT_CHARS = 9000
@@ -307,6 +307,11 @@ def _relationship_text(index: dict) -> str:
 
 
 def _load_index(workspace_id: str, *, root: Path | None = None) -> dict:
+    if settings.ENABLE_APPROVED_DRIVE_CORPUS and root is None:
+        from src.approved_corpus import WORKSPACE_ID, load_index
+
+        if workspace_id == WORKSPACE_ID:
+            return load_index()
     path = _index_path(workspace_id, root=root)
     if not path.exists():
         raise FileNotFoundError("Custom corpus has not been uploaded for this session.")
@@ -855,8 +860,10 @@ def summarize_custom_corpus(workspace_id: str, *, root: Path | None = None) -> d
         "workspace_id": index["workspace_id"],
         "topic": index["topic"],
         "documents": index["documents"],
-        "skipped": index.get("skipped", []),
-        "parent_count": len(index.get("parents", [])),
+        "skipped": index.get("skipped", [])[:20] if index.get("source_folder_id") else index.get("skipped", []),
+        "parent_count": index.get("parent_count", len(index.get("parents", []))),
+        "source_url": index.get("source_url"),
+        "shared_approved": bool(index.get("source_folder_id")),
         "vector_index": index.get("vector_index", {}),
         "document_profiles": index.get("document_profiles", []),
         "document_relationships": index.get("document_relationships", []),

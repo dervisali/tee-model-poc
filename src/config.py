@@ -302,6 +302,12 @@ class Settings(BaseSettings):
     PROCESSED_DIR: Path = Field(default=_BASE_DIR / "processed")
     CHROMA_DIR: Path = Field(default=_BASE_DIR / "chroma_db")
     LOGS_DIR: Path = Field(default=_BASE_DIR / "logs")
+    CUSTOM_CORPUS_ROOT: Path = Field(default=_BASE_DIR / ".custom_corpora")
+    ENABLE_APPROVED_DRIVE_CORPUS: bool = Field(default=False)
+    APPROVED_DRIVE_FOLDER_ID: str = Field(default="1MYy6B5oYsJ3EUd0WH71vDRgsjEJFLtc9")
+    APPROVED_CORPUS_BUCKET: str | None = Field(default=None)
+    APPROVED_CORPUS_OBJECT: str | None = Field(default=None)
+    APPROVED_CORPUS_SHA256: str | None = Field(default=None)
 
     # -------------------------------------------------------------------
     # Koleksiyon adları
