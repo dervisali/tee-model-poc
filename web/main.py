@@ -171,8 +171,13 @@ def home() -> RedirectResponse:
     return RedirectResponse("/asistan")
 
 
+_SID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
 def _sid(request: Request) -> str:
-    return request.cookies.get("sid") or uuid.uuid4().hex
+    """Session id from the cookie, or a fresh one if it is absent or malformed."""
+    sid = request.cookies.get("sid")
+    return sid if sid and _SID_RE.fullmatch(sid) else uuid.uuid4().hex
 
 
 def _remember(hist: list[dict], user_text: str, answer: str) -> None:
@@ -571,7 +576,7 @@ def _custom_workspace_id(request: Request) -> str:
         from src.custom_corpus import get_custom_index_status
 
         sid = request.cookies.get("sid")
-        if sid:
+        if sid and _SID_RE.fullmatch(sid):
             personal = f"web_{sid}"
             state = get_custom_index_status(personal)
             if state.get("status") in {"queued", "running", "complete", "error"}:
@@ -585,7 +590,7 @@ def use_default_corpus(request: Request) -> HTMLResponse:
     if not settings.ENABLE_APPROVED_DRIVE_CORPUS:
         return HTMLResponse("Default Drive corpus is disabled.", status_code=404)
     old_sid = request.cookies.get("sid")
-    if old_sid:
+    if old_sid and _SID_RE.fullmatch(old_sid):
         HISTORY.pop(old_sid, None)
         SIM_SESSIONS.pop(old_sid, None)
     # Start a fresh selection without deleting the uploaded documents.
@@ -1216,7 +1221,7 @@ def simulasyon_practice_weak(request: Request, question_count: int = Form(SIM_SE
 @app.post("/simulasyon/answer", response_class=HTMLResponse)
 def simulasyon_answer(
     request: Request,
-    option_id: str = Form(...),
+    option_id: str = Form(..., max_length=64),
 ) -> HTMLResponse:
     sid = _sid(request)
     session = SIM_SESSIONS.get(sid)

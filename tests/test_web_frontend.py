@@ -717,7 +717,7 @@ def _finished_custom_session(sid_client, wrong=True):
     """Create a completed custom-corpus session with one wrong answer; returns its sid."""
     import time as _t
 
-    sid = "weaksid"
+    sid = "weaksid-0001"
     q = _scenario(1)
     session = web_main._new_sim_session("fr", q, source="custom_corpus", custom_workspace_id="ws-weak", question_count=5)
     session["answers"] = [
@@ -835,3 +835,14 @@ def test_first_custom_question_without_prefetch_uses_random_variation(monkeypatc
     monkeypatch.setattr(cc, "generate_custom_simulation", fake_generate)
     web_main._custom_simulation_question("ws", language="fr")
     assert seen["variation"] in range(5)
+
+
+def test_malformed_sid_cookie_is_replaced_and_oversized_option_rejected():
+    client = TestClient(app)
+    for bad in ("../../etc/passwd", "x" * 200, "a b", "short"):
+        request = type("R", (), {"cookies": {"sid": bad}})()
+        sid = web_main._sid(request)
+        assert sid != bad and web_main._SID_RE.fullmatch(sid)
+    good = type("R", (), {"cookies": {"sid": "abcdef0123456789"}})()
+    assert web_main._sid(good) == "abcdef0123456789"
+    assert client.post("/simulasyon/answer", data={"option_id": "a" * 65}).status_code == 422
